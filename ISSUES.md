@@ -3,10 +3,10 @@
 The BIOS only loads and jumps to x86 machine code, so "native brainfuck" needs an x86 brainfuck interpreter.
 Decided: the interpreter is the only acceptable x86, and it goes in the boot sector. The boot sector has 510 usable bytes; the interpreter is about 60–100 bytes and the BIOS disk load about 20 more, so it fits.
 
-## 1.1: Plain brainfuck has no way to reach hardware [Open]
+## 1.1: Plain brainfuck has no way to reach hardware [Resolved]
 
 x86 has no "write to screen" instruction. Hardware is reached through memory-mapped I/O (e.g. VGA text at `0xB8000`) and port I/O (`in`/`out`: keyboard `0x60`, IDE `0x1F0–0x1F7`, serial `0x3F8`).
-Proposed, awaiting decision: the tape is physical memory, which handles memory-mapped I/O. `.`/`,` become raw port out/in, with the port number in the two cells to the right of the head.
+Decided: the tape is physical memory, which handles memory-mapped I/O. `.`/`,` become raw port out/in, with the port number in the two cells to the right of the head.
 
 ### 1.1.1: Port-level keyboard reads conflict with the BIOS keyboard interrupt [Resolved]
 
@@ -25,13 +25,18 @@ Deferred: keep the runtime scan and measure. If performance is untenable, change
 
 With tape = raw memory there is no protection. Low memory (IVT `0x0000`, BDA `0x0400`) and the interpreter at `0x7C00` can all be clobbered. Accepted by the user as intended behaviour; brainfuck code must stay clear of these areas.
 
-### 1.2.3: The head moving past 64 KiB needs segment handling [Open]
+### 1.2.3: The head moving past 64 KiB needs segment handling [Resolved]
 
 In real mode an offset register only spans 64 KiB. The interpreter must bump the segment register when the head crosses a boundary (a few bytes); the alternative is "unreal mode", a few dozen bytes.
+Decided: bump the segment register on boundary crossings.
 
 # 2: Toolchain is not installed [Progress]
 
 Needs `qemu-system-x86` and `nasm`. Installing requires sudo, so the user must run `sudo apt install -y qemu-system-x86 nasm`. On 2026-12-15 the user reported them installed, but `dpkg` on this machine shows neither package.
+
+## 1.3: Halt condition is undecided [Open]
+
+Proposed: a `0x00` byte under the *instruction pointer* (not the data head) halts. Under discussion.
 
 # 3: Brainfuck has no indirect addressing [Open]
 
