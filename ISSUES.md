@@ -1,18 +1,37 @@
-# 1: No CPU runs brainfuck natively, so something in x86 has to execute it [Open]
+# 1: No CPU runs brainfuck natively, so something in x86 has to execute it [Progress]
 
-The BIOS only loads and jumps to x86 machine code. "Native brainfuck" therefore needs an x86 brainfuck interpreter or JIT. That makes the minimal x86 the bootloader *plus* a BF virtual machine, not the bootloader alone. Still to decide: how much the VM does (pure interpreter, or interpreter plus a JIT), and whether it fits in the 512-byte boot sector or needs a second stage.
+The BIOS only loads and jumps to x86 machine code, so "native brainfuck" needs an x86 brainfuck interpreter.
+Decided: the interpreter is the only acceptable x86, and it goes in the boot sector. The boot sector has 510 usable bytes; the interpreter is about 60–100 bytes and the BIOS disk load about 20 more, so it fits.
 
 ## 1.1: Plain brainfuck has no way to reach hardware [Open]
 
-Plain BF has only `+-<>[].,`. It cannot do port I/O (`in`/`out`), handle interrupts, read the disk, write to VGA memory or switch CPU modes. Every OS feature needs a bridge, and each choice puts more logic in x86:
-- Memory-mapped tape: VGA text buffer, device registers and so on appear at fixed tape addresses.
-- `.`/`,` as an I/O bus: a protocol over output and input bytes, e.g. a command byte followed by arguments.
-- Extra opcodes: this stops being brainfuck.
+x86 has no "write to screen" instruction. Hardware is reached through memory-mapped I/O (e.g. VGA text at `0xB8000`) and port I/O (`in`/`out`: keyboard `0x60`, IDE `0x1F0–0x1F7`, serial `0x3F8`).
+Proposed, awaiting decision: the tape is physical memory, which handles memory-mapped I/O. `.`/`,` become raw port out/in, with the port number in the two cells to the right of the head.
 
-## 1.2: "Memory as tape" needs a concrete definition [Open]
+### 1.1.1: Port-level keyboard reads conflict with the BIOS keyboard interrupt [Open]
 
-Questions to settle: cell width (8/16/32-bit), wrapping behaviour, CPU mode (real mode gives about 640 KiB; protected or long mode needs setup code in x86), what happens when the head moves left of cell 0, and whether the program is stored in the tape (self-modifying, so it can load other programs) or kept apart from it.
+If interrupts stay on, the BIOS IRQ1 handler consumes bytes from port `0x60` before brainfuck can read them. Proposed: the boot sector runs `cli` after loading, and brainfuck polls the hardware.
 
-# 2: Toolchain is not installed [Open]
+## 1.2: "Memory as tape" needs a concrete definition [Progress]
 
-`qemu-system-i386`/`qemu-system-x86_64` and an assembler such as `nasm` are not on this machine, so nothing can be booted or tested yet.
+Decided: the program is stored on the tape. Proposed: real mode (16-bit), 8-bit wrapping cells, tape = the 1 MB real-mode address space.
+
+### 1.2.1: Program-on-tape forces runtime bracket matching [Open]
+
+Code can modify itself, so `[`/`]` cannot be pre-matched; every jump scans for its partner. This is slow, but it is also the smallest interpreter.
+
+### 1.2.2: The head can overwrite the IVT, BIOS data and the interpreter itself [Open]
+
+With tape = raw memory there is no protection. Low memory (IVT `0x0000`, BDA `0x0400`) and the interpreter at `0x7C00` can all be clobbered. Accepted as part of the design, but brainfuck code must stay clear of them.
+
+### 1.2.3: The head moving past 64 KiB needs segment handling [Open]
+
+In real mode an offset register only spans 64 KiB. The interpreter must bump the segment register when the head crosses a boundary (a few bytes); the alternative is "unreal mode", a few dozen bytes.
+
+# 2: Toolchain is not installed [Progress]
+
+Needs `qemu-system-x86` and `nasm`. Installing requires sudo, so the user must run `sudo apt install -y qemu-system-x86 nasm`.
+
+# 3: Brainfuck has no indirect addressing [Open]
+
+There is no "go to the address stored in this cell". Following a pointer means a loop that walks the head there cell by cell, so every OS data structure (process tables, file system, buffers) pays this cost. This is probably the hardest part of the whole OS design.
