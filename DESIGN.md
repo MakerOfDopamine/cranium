@@ -12,14 +12,14 @@ An OS written in native brainfuck. The only x86 is the BIOS (not ours) and a bra
 - **Head start:** just past the end of the loaded program.
 - **No memory protection:** the head can overwrite anything, including the IVT, BIOS data and the interpreter. This is intended.
 - **Interrupts off:** after loading, brainfuck polls hardware itself. There is no timer, so there is no preemptive multitasking.
-- **`.` and `,` are raw port I/O:** `.` writes the current cell to the 16-bit port number held in the next two cells to the right; `,` reads that port into the current cell. Byte order of the port number is still to fix.
+- **`.` and `,` are raw port I/O:** `.` writes the current cell to the 16-bit port number held in the next two cells to the right; `,` reads that port into the current cell. The port number is stored low byte first (x86 native order): for `0x3F8`, the cell right of the head holds `0xF8` and the next holds `0x03`.
 - **Segment crossing:** the interpreter moves the segment register when the head crosses a 64 KiB boundary.
 - **Halt:** a `0x00` byte under the instruction pointer stops the machine completely (`cli; hlt`). Every other non-brainfuck byte is skipped as a comment. The build tool rejects programs containing `0x00` and pads the end with zeros. A bracket scan that reaches `0x00` also halts, so a running-off-the-end or unmatched `[` stops cleanly.
 - **Bracket matching:** scanned at runtime, because code can change. Revisit if performance is untenable (ISSUES 1.2.1).
 
 ## Pending
 
-- **Byte order of the port number** in the two cells right of the head.
+- Nothing open.
 
 ## Real-mode memory map (reference)
 
