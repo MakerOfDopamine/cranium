@@ -70,3 +70,7 @@ Low priority. The button is disabled once the CPU has been seen at 0x7C00, but t
 # 9: The viewer's own repo tracks `nohup.out`, a server log [Open]
 
 Low priority. `tools/viewer/nohup.out` (committed before the brainfuck view) is a log from running the viewer in the background; it holds the machine's home-network address. It should probably be removed from the viewer repo and ignored. The viewer repo is never pushed, so nothing has leaked.
+
+# 10: Brainfuck stepping in the viewer is slow over long stretches [Open]
+
+Low priority. To step brainfuck, the viewer stops the CPU at the interpreter's fetch point for every byte the interpreter reads (about 2,000 bytes a second), and checks each one. Stepping over a long comment, or running to a far instruction, can take seconds to minutes; it gives up after 200,000 bytes. Making it fast needs the check done inside QEMU (a conditional breakpoint) or help from the interpreter.
