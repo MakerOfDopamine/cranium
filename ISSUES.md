@@ -42,3 +42,7 @@ Needs `qemu-system-x86` and `nasm`. Installing requires sudo, so the user must r
 
 There is no "go to the address stored in this cell". Following a pointer means a loop that walks the head there cell by cell, so every OS data structure (process tables, file system, buffers) pays this cost. This is probably the hardest part of the whole OS design.
 Policy: look for a pure-brainfuck approach first; if none is workable, loosen the constraints.
+
+# 4: The assembly viewer has no access control [Open]
+
+Low priority. The live viewer (`tools/viewer/`) serves its web page to the whole home network with no password, and anyone who can open it can control the QEMU virtual machine and read its memory. The user accepted this for now because nobody else uses the network. QEMU's own debug port must still listen on localhost only; the viewer is the only door in.
