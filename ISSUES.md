@@ -50,3 +50,7 @@ Low priority. The live viewer (`tools/viewer/`) serves its web page to the whole
 # 5: The assembly viewer disassembles linearly, so data inside code can show as instructions [Open]
 
 Low priority. x86 can't be decoded backwards, and the viewer can't tell code from data, so it decodes bytes in order from a fixed start. Zero padding, the `55 AA` boot signature and zero-terminated strings are recognised; any other data mixed into code shows up as nonsense instructions. Outside the boot sector, the lines above the current instruction are a guess (shown faded). A fix would follow jumps from the entry point to find the code (recursive descent).
+
+# 6: Cranium's build should write a symbol map for the assembly viewer [Open]
+
+The viewer shows labels (`call print` instead of `call 0x4f`) only if a nasm map file sits next to the disk image: `disk.img` → `disk.map`. When the build tool is written, it should assemble the boot sector with a pre-included `[map all <image>.map]`, as `tools/viewer/run.sh` does for its test sector. The viewer assumes byte N of the image is at physical `0x7C00 + N`, which matches the load layout in `DESIGN.md`.
