@@ -49,8 +49,16 @@ Low priority. The live viewer (`tools/viewer/`) serves its web page to the whole
 
 # 5: The assembly viewer disassembles linearly, so data inside code can show as instructions [Open]
 
-Low priority. x86 can't be decoded backwards, and the viewer can't tell code from data, so it decodes bytes in order from a fixed start. Zero padding, the `55 AA` boot signature and zero-terminated strings are recognised; any other data mixed into code shows up as nonsense instructions. Outside the boot sector, the lines above the current instruction are a guess (shown faded). A fix would follow jumps from the entry point to find the code (recursive descent).
+Low priority. x86 can't be decoded backwards, and the viewer can't tell code from data on its own, so it decodes bytes in order from a known start. In the BIOS this is now mostly solved: the symbol files mark data (tables, strings, the option ROM header), and unnamed memory is shown as bytes. In the user's own boot sector or program, only zero padding, the `55 AA` boot signature and zero-terminated text are recognised; other data mixed into code still shows up as nonsense instructions. A fix would follow jumps from the entry point to find the code (recursive descent), or read data markers from the map file.
 
 # 6: Cranium's build should write a symbol map for the assembly viewer [Open]
 
 The viewer shows labels (`call print` instead of `call 0x4f`) only if a nasm map file sits next to the disk image: `disk.img` → `disk.map`. When the build tool is written, it should assemble the boot sector with a pre-included `[map all <image>.map]`, as `tools/viewer/run.sh` does for its test sector. The viewer assumes byte N of the image is at physical `0x7C00 + N`, which matches the load layout in `DESIGN.md`.
+
+# 7: The assembly viewer's "Run to boot sector" can run forever in a rare case [Open]
+
+Low priority. The button is disabled once the CPU has been seen at 0x7C00, but the viewer only notices that at a stop. If the boot sector has already started but every stop since then landed elsewhere (for example Pause landing in the timer interrupt handler), the button stays enabled and pressing it runs until Pause.
+
+# 8: Decisions made in the assembly viewer while the user was away need review [Open]
+
+`tools/viewer/OPEN-QUESTIONS.md` lists the choices made during the overnight review rounds (protected-mode address display, one Start/Reset button, NASM-style text, unnamed memory shown as bytes, memory above 1 MiB, and others). Each says what was picked; the user should confirm or change them.
