@@ -4,7 +4,7 @@ An OS written in native brainfuck. The only x86 is the BIOS (not ours) and a bra
 
 ## Decided
 
-- **x86 footprint:** the 512-byte boot sector only. It loads the brainfuck program from the disk sectors that follow, runs `cli`, and starts interpreting. There is no second stage.
+- **x86 footprint:** the 512-byte boot sector only. It loads the brainfuck program from the disk sectors that follow, runs `cli`, and starts interpreting. There is no second stage. It loads a fixed 64 KiB (128 sectors) in a single BIOS disk read; brainfuck can load more itself later through the disk ports.
 - **CPU mode:** real mode (16-bit). Address space is 1 MB, of which about 600 KB is usable RAM.
 - **Tape = physical memory.** Each cell is one byte of RAM at its real address, with 8-bit wrapping. Memory-mapped hardware, such as the VGA text buffer at `0xB8000`, is written with ordinary `+`/`-`.
 - **One tape, two pointers:** there is a single tape (physical memory). The instruction pointer reads code from it; the head reads and writes data on it. Both are CPU registers in the interpreter, so there is no separate scratch tape. "Code" and "scratch" are just regions of the same memory, kept apart by convention.
