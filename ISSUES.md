@@ -30,13 +30,13 @@ With tape = raw memory there is no protection. Low memory (IVT `0x0000`, BDA `0x
 In real mode an offset register only spans 64 KiB. The interpreter must bump the segment register when the head crosses a boundary (a few bytes); the alternative is "unreal mode", a few dozen bytes.
 Decided: bump the segment register on boundary crossings.
 
-# 2: Toolchain is not installed [Resolved]
-
-Needs `qemu-system-x86` and `nasm`. Installing requires sudo, so the user must run `sudo apt install -y qemu-system-x86 nasm`. An earlier attempt failed because the user's apt update setup was broken. After the user fixed it, NASM 2.16.01 and QEMU 8.2.2 (`qemu-system-i386`, `qemu-system-x86_64`) are installed and run.
-
 ## 1.3: Halt condition is undecided [Resolved]
 
 Decided: a `0x00` byte under the *instruction pointer* (not the data head) halts the machine completely (`cli; hlt`). The build tool rejects programs containing `0x00` and pads the end with zeros. A bracket scan that hits `0x00` also halts.
+
+# 2: Toolchain is not installed [Resolved]
+
+Needs `qemu-system-x86` and `nasm`. Installing requires sudo, so the user must run `sudo apt install -y qemu-system-x86 nasm`. An earlier attempt failed because the user's apt update setup was broken. After the user fixed it, NASM 2.16.01 and QEMU 8.2.2 (`qemu-system-i386`, `qemu-system-x86_64`) are installed and run.
 
 # 3: Brainfuck has no indirect addressing [Open]
 
