@@ -34,9 +34,9 @@ Decided: bump the segment register on boundary crossings.
 
 Needs `qemu-system-x86` and `nasm`. Installing requires sudo, so the user must run `sudo apt install -y qemu-system-x86 nasm`. On 2026-12-15 the user reported them installed, but `dpkg` on this machine shows neither package.
 
-## 1.3: Halt condition is undecided [Open]
+## 1.3: Halt condition is undecided [Resolved]
 
-Proposed: a `0x00` byte under the *instruction pointer* (not the data head) halts. Under discussion.
+Decided: a `0x00` byte under the *instruction pointer* (not the data head) halts the machine completely (`cli; hlt`). The build tool rejects programs containing `0x00` and pads the end with zeros. A bracket scan that hits `0x00` also halts.
 
 # 3: Brainfuck has no indirect addressing [Open]
 
