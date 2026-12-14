@@ -55,6 +55,10 @@ Low priority. x86 can't be decoded backwards, and the viewer can't tell code fro
 
 The viewer shows labels (`call print` instead of `call 0x4f`) only if a nasm map file sits next to the disk image: `disk.img` → `disk.map`. When the build tool is written, it should assemble the boot sector with a pre-included `[map all <image>.map]`, as `tools/viewer/run.sh` does for its test sector. The viewer assumes byte N of the image is at physical `0x7C00 + N`, which matches the load layout in `DESIGN.md`.
 
+## 6.1: Cranium's build should also write a brainfuck settings file for the viewer's brainfuck view [Open]
+
+The viewer's brainfuck view only appears for a disk image with a settings file next to it: `disk.img` → `disk.bf.json`. The file says which registers hold the brainfuck instruction pointer and the head (e.g. `DS:SI` and `ES:DI`) and names the interpreter's fetch point: a label in the map file where the instruction-pointer register points exactly at the next brainfuck instruction. `DESIGN.md` says both pointers are CPU registers but not which ones, so the real interpreter has to declare them this way, or the viewer has to learn them another way. The format is in `tools/viewer/bf.py`; the throwaway test interpreter's file is `tools/viewer/test/bf-boot.bf.json`.
+
 # 7: The assembly viewer's "Run to boot sector" can run forever in a rare case [Open]
 
 Low priority. The button is disabled once the CPU has been seen at 0x7C00, but the viewer only notices that at a stop. If the boot sector has already started but every stop since then landed elsewhere (for example Pause landing in the timer interrupt handler), the button stays enabled and pressing it runs until Pause.
