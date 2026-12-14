@@ -65,4 +65,8 @@ Low priority. The button is disabled once the CPU has been seen at 0x7C00, but t
 
 # 8: Decisions made in the assembly viewer while the user was away need review [Open]
 
-`tools/viewer/OPEN-QUESTIONS.md` lists the choices made during the overnight review rounds (protected-mode address display, one Start/Reset button, NASM-style text, unnamed memory shown as bytes, memory above 1 MiB, and others). Each says what was picked; the user should confirm or change them.
+`tools/viewer/OPEN-QUESTIONS.md` lists the choices made during the overnight review rounds (protected-mode address display, one Start/Reset button, NASM-style text, unnamed memory shown as bytes, memory above 1 MiB, and others). Each says what was picked; the user should confirm or change them. Its second part lists the decisions made while building the first prototype of the brainfuck view (15 Dec), including that the viewer still running on port 8765 since before that work needs a restart to show it.
+
+# 9: The viewer's own repo tracks `nohup.out`, a server log [Open]
+
+Low priority. `tools/viewer/nohup.out` (committed before the brainfuck view) is a log from running the viewer in the background; it holds the machine's home-network address. It should probably be removed from the viewer repo and ignored. The viewer repo is never pushed, so nothing has leaked.
