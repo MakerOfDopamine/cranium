@@ -46,3 +46,7 @@ Policy: look for a pure-brainfuck approach first; if none is workable, loosen th
 # 4: The assembly viewer has no access control [Open]
 
 Low priority. The live viewer (`tools/viewer/`) serves its web page to the whole home network with no password, and anyone who can open it can control the QEMU virtual machine and read its memory. The user accepted this for now because nobody else uses the network. QEMU's own debug port must still listen on localhost only; the viewer is the only door in.
+
+# 5: The assembly viewer disassembles linearly, so data inside code can show as instructions [Open]
+
+Low priority. x86 can't be decoded backwards, and the viewer can't tell code from data, so it decodes bytes in order from a fixed start. Zero padding, the `55 AA` boot signature and zero-terminated strings are recognised; any other data mixed into code shows up as nonsense instructions. Outside the boot sector, the lines above the current instruction are a guess (shown faded). A fix would follow jumps from the entry point to find the code (recursive descent).
