@@ -98,9 +98,11 @@ Low priority. The button is disabled once the CPU has been seen at 0x7C00, but t
 
 Low priority. `tools/viewer/nohup.out` (committed before the brainfuck view) is a log from running the viewer in the background; it holds the machine's home-network address. It should probably be removed from the viewer repo and ignored. The viewer repo is never pushed, so nothing has leaked.
 
-# 10: Brainfuck stepping in the viewer is slow over long stretches [Open]
+# 10: Brainfuck stepping in the viewer is slow over long stretches [Resolved]
 
 Low priority. To step brainfuck, the viewer stops the CPU at the interpreter's fetch point for every byte the interpreter reads (about 2,000 bytes a second), and checks each one. Stepping over a long comment, or running to a far instruction, can take seconds to minutes; it gives up after 200,000 bytes. Making it fast needs the check done inside QEMU (a conditional breakpoint) or help from the interpreter.
+
+Resolved (15 Dec): "run to here" and the brainfuck page's coarse steps now put a QEMU watchpoint on the target byte, so the CPU stops only when something reads it; the 6.8-million-instruction walk to the screen takes a fraction of a second. Still slow: a single Step over many comment bytes (each one stops the CPU), which Cranium's comment-free programs don't have.
 
 # 11: The program on disk has no comments, and the viewer cannot show names for it yet [Resolved]
 

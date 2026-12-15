@@ -36,6 +36,13 @@ from contextlib import contextmanager
 
 _KIT_DIR = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(os.path.dirname(_KIT_DIR))
+_STDLIB = os.path.dirname(os.path.abspath(contextmanager.__code__.co_filename))  # Python's own library
+
+
+def _not_program(path):
+    """Frames that are not the kit program's own code: the kit, and Python's library (a `with
+    p.loop(...)` block enters through contextlib)."""
+    return os.path.dirname(path) == _KIT_DIR or path.startswith(_STDLIB + os.sep)
 
 ABS = "abs"                 # the anchor of cells whose physical address is known
 HEAD_START = 0x17E00        # where boot/boot.asm puts the head
@@ -261,14 +268,14 @@ class Program:
         if self._where_now is not None:
             return self._where_now
         f, op = sys._getframe(1), None
-        while f is not None and os.path.dirname(os.path.abspath(f.f_code.co_filename)) == _KIT_DIR:
-            if not f.f_code.co_name.startswith("_"):
+        while f is not None and _not_program(os.path.abspath(f.f_code.co_filename)):
+            if os.path.dirname(os.path.abspath(f.f_code.co_filename)) == _KIT_DIR and not f.f_code.co_name.startswith("_"):
                 op = f.f_code.co_name
             f = f.f_back
         chain = []
         while f is not None and len(chain) < 4:
             path = os.path.abspath(f.f_code.co_filename)
-            if os.path.dirname(path) == _KIT_DIR:   # a routine's wrapper: not the program's own code
+            if _not_program(path):                   # a routine's wrapper, contextlib: not the program
                 f = f.f_back
                 continue
             if path.startswith(os.path.join(_ROOT, "tools") + os.sep):

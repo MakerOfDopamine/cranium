@@ -19,6 +19,7 @@ and for kit programs
                      The run stops at the halt, or after PROFILE_MAX x86 instructions
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -74,9 +75,14 @@ def build_image(code: bytes, name="disk", outdir=None, listing=None):
     with open(base + ".bf.json", "w") as f:
         json.dump(BF_JSON, f, indent=2)
         f.write("\n")
+    # The kit's side files belong to one program: say which (the viewer checks), and never leave
+    # an older program's files next to a new image.
+    for ext in (".lst.json", ".prof.json"):
+        if os.path.exists(base + ext):
+            os.remove(base + ext)
     if listing is not None:
         with open(base + ".lst.json", "w") as f:
-            json.dump(listing, f)
+            json.dump({**listing, "program_sha1": hashlib.sha1(code).hexdigest()}, f)
     return base + ".img"
 
 
@@ -89,7 +95,8 @@ def write_profile(prog, path):
     r = simulate(prog, profile=True, max_x86=PROFILE_MAX)
     keep = ("stop", "x86", "x86_scan", "scanned", "fetch", "routines", "out", "profile", "failures")
     with open(path, "w") as f:
-        json.dump({**{k: r[k] for k in keep}, "max_x86": PROFILE_MAX}, f)
+        json.dump({**{k: r[k] for k in keep}, "max_x86": PROFILE_MAX,
+                   "program_sha1": hashlib.sha1(prog.code()).hexdigest()}, f)
 
 
 def main():

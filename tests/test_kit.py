@@ -400,6 +400,17 @@ class SideFile(unittest.TestCase):
         self.assertTrue(first["at"][0][0].endswith("test_kit.py"))
         self.assertEqual(lst["cells"], [[BASE, "a"]])                # only named cells
 
+    def test_listing_charges_a_loop_to_its_with_line(self):
+        p = Program()
+        a, b = cells(p, 2)
+        p.set(a, 2)
+        with p.loop(a):          # the [ and ] belong here, not to contextlib
+            p.add(a, -1)
+        lst = p.listing()
+        files = {s["at"][0][0].split("/")[-1] for s in lst["sources"]}
+        self.assertEqual(files, {"test_kit.py"})
+        self.assertIn("loop", {s["op"] for s in lst["sources"]})
+
     def test_simulator_profile_adds_up(self):
         p = Program()
         a, b = cells(p, 2)
