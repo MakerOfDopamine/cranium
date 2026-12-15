@@ -102,6 +102,8 @@ Low priority. `tools/viewer/nohup.out` (committed before the brainfuck view) is 
 
 Low priority. To step brainfuck, the viewer stops the CPU at the interpreter's fetch point for every byte the interpreter reads (about 2,000 bytes a second), and checks each one. Stepping over a long comment, or running to a far instruction, can take seconds to minutes; it gives up after 200,000 bytes. Making it fast needs the check done inside QEMU (a conditional breakpoint) or help from the interpreter.
 
-# 11: The program on disk has no comments, and the viewer cannot show names for it yet [Open]
+# 11: The program on disk has no comments, and the viewer cannot show names for it yet [Resolved]
 
 A comment byte costs 19 x86 instructions every time the instruction pointer passes it (more than any `+ - < >`), so the build emits bare brainfuck. The names are in a side file next to the image, `build/<name>.lst.json`: which routine each program byte belongs to, where the head should be at each byte, and the cell values the code relies on. The viewer's brainfuck view does not read it, so there the program is an unlabelled stream of `+-<>[]`. Teaching the viewer to show routine names (and to flag a head that is not where the side file says) would make it far more useful for debugging.
+
+Resolved (15 Dec): the side file now also records the program line (and kit operation) behind every byte and the names of the cells the code uses, and the viewer's brainfuck page (`tools/viewer/static/bf.html`) lays the program out by routine and statement with those names, and flags a head that is not where the side file expects it.
