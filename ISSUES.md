@@ -24,7 +24,7 @@ Low priority. The boot sector reads the port number as one 16-bit word at head+1
 
 ## 1.2: "Memory as tape" needs a concrete definition [Resolved]
 
-Decided: the program is stored on the tape; real mode (16-bit); 8-bit wrapping cells; tape = the 1 MB real-mode address space. The program loads at `0x7E00`, right after the boot sector, and the head starts just past the program's end. See `DESIGN.md`.
+Decided: the program is stored on the tape; real mode (16-bit); 8-bit wrapping cells; tape = the 1 MB real-mode address space. The program loads at `0x7E00`, right after the boot sector, and the head starts just past the program's end. See `DESIGN.md`. (Corrected, see 1.2.4: the head starts at `0x17E00`.)
 
 ### 1.2.1: Program-on-tape forces runtime bracket matching [Open]
 
@@ -41,6 +41,10 @@ With tape = raw memory there is no protection. Low memory (IVT `0x0000`, BDA `0x
 
 In real mode an offset register only spans 64 KiB. The interpreter must bump the segment register when the head crosses a boundary (a few bytes); the alternative is "unreal mode", a few dozen bytes.
 Decided: bump the segment register on boundary crossings.
+
+### 1.2.4: This file said the head starts "just past the program's end"; `DESIGN.md` says `0x17E00` [Resolved]
+
+`DESIGN.md` and `boot/boot.asm` are right: the head starts at `0x17E00`, the first cell after the 64 KiB the boot sector loads (`OPEN-QUESTIONS.md` item 3). 1.2's text now says so too. Found by the roadmap (16 Dec).
 
 ## 1.3: Halt condition is undecided [Resolved]
 
@@ -69,6 +73,10 @@ The head starts at `0x17E00`, the screen is at `0xB8000`, and `0xA0000–0xB7FFF
 `tools/search` (`walk.candidates`) tried every stride from 256 to 2,399 and every number of plain `>` before it, followed on a QEMU memory dump. The cheapest that keeps "Hi" under the 2,400 bytes `tests/test_programs.py` allows is a stride of 2148 from `0x17E01`, landing on `0xB8589` (row 8's colour byte, 23 cells before "Hi"): 6,638,894 x86 against 6,870,094 ("Cheaper", 3.4%; spec `tools/search/specs/search_hi_walk.py` on branch `search/hi-walk`, commit 2d70d82), for 220 more bytes (2,387). It boots in QEMU. It tests no cell of the BIOS data at `0x9FC00–0x9FFFF` (the stride of 512 tests two), so it needs nothing beyond what this issue already records. Waiting for the user's decision.
 A walk cannot do much better: every `>` run inside a loop costs 5 to run and 5 to be scanned by the loop's `]`, so about 10 per cell is the floor (6.56 million for the whole distance); only `>` outside any loop costs 5, and those take a byte each of the 64 KiB program. With 63.6 KiB of program the best walk costs 6.26 million (worked out, not run).
 
+### 3.2.2: `DESIGN.md` did not say that memory after the screen starts as `0x20`/`0x07` [Resolved]
+
+It said working cells "can live" after the screen (`0xB8FA0` on), which reads as if they start as zero. Measured in QEMU: every character cell there is `0x20` and every colour cell `0x07`, like the screen. Fixed (16 Dec): `DESIGN.md` says so, and `os/cranium.py` clears the home cells it uses at boot.
+
 ## 3.3: The kit cannot yet express a loop that ends on a different cell than it began [Progress]
 
 Walking along an array (each pass one record further) is the brainfuck way to visit data, but the kit's `loop` always returns the head to where it started, and its known-value tracking assumes fixed cells. For now such code needs `Program.raw`, which the kit does not check. Needed before real OS data structures.
@@ -85,6 +93,10 @@ There was no way to say "go to this cell". Fixed (16 Dec): `Program.goto(cell)`.
 ### 3.3.3: The simulator cannot check the head's position for cells found at run time [Open]
 
 The side file records head positions and cell values only for fixed addresses. Code written relative to a scanned place (the cursor on the input row) is unchecked: a wrong offset shows up only as wrong cells somewhere. `tests/test_cranium.py` therefore checks every cell of the input row and of home after each run.
+
+## 3.4: `switch` cannot leave a result in the switched cell [Open]
+
+The switch counts its cell down through nested `when`s on that cell, so a case body runs while the cell is zero, and anything it writes there would make the enclosing `when` loop again (the kit undoes it instead). So a case cannot answer in the cell it was asked about. `os/cranium.py` works round it by reading the scancode into the cursor's colour cell and making the letter in the character cell beside it. A switch whose cases may write the cell would need a different shape (the cases run after the countdown has finished). Not needed yet.
 
 # 4: The assembly viewer has no access control [Open]
 
@@ -170,3 +182,15 @@ For adding d, the kit picks `+` when 9d <= 11(256 - d). Inside a loop each byte 
 # 17: `tools/compare` names its output after the spec, so it cannot use the `search_` prefix for `build/` [Resolved]
 
 Files go to `build/compare_<NAME>.*`. The search's specs set `NAME = "search_<task>"`, so they write `build/compare_search_*` and never overwrite the examples' results. Accepted by the user (15 Dec).
+
+# 18: `tools/qemu.py` cannot press keys, and keys pressed before the program is ready are lost [Resolved]
+
+The tests wait for the halt and read memory; nothing could type. Measured on the roadmap's prototype: keys sent as soon as QEMU starts are partly lost (the BIOS reads the keyboard while it boots). Fixed (16 Dec): `qemu.boot(image, keys=[...])` presses keys with the monitor's `sendkey` once the program has written a ready byte (by default a newline) to the debug port, and `tools/qemu.py --keys a,b,ret,esc` does the same from the command line. QEMU exiting by itself (a reset under `-no-reboot`) no longer breaks it: `Result.exited` is set. The key probe's QEMU test passed 10 runs out of 10.
+
+# 19: The keyboard's idle status `0x1C` is measured under QEMU only [Open]
+
+`os/cranium.py` waits for a key by reading port `0x64` and subtracting `0x1C`, the value QEMU's keyboard controller gives when no byte waits (`0x1D` when one does). Anything else reads as "a byte waits"; port `0x60` then gives the last byte again (usually a key release, ignored), so on a machine with another idle value the likely failure is a busy loop, and a repeated letter if the last byte was a press. Testing bit 0 alone would cost about ten times more per poll (estimate). It costs 707 x86 per poll as it is (measured; the roadmap's 354 was the prototype's figure divided by twice the polls that ran).
+
+# 20: `tools/build.py --report` and the profile ran an interactive program with no input, to the instruction limit [Resolved]
+
+The simulator's `,` reads `0xFF` once a port's queue is empty, so a program waiting for keys either spins until the limit or reads `0xFF` as a key. Fixed (16 Dec): a kit program may set `SIM_INPUTS = {port: bytes}`; `tools/build.py` passes them to the profile run and to `--report`, says so in the report, and records them in `<name>.prof.json`.

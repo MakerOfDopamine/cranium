@@ -5,7 +5,10 @@
     tools/build.py os/other.py     build another kit program
     tools/build.py prog.b -o x     build a plain brainfuck file into build/x.img
 
-A kit program is a Python file with a function build() that returns a kit.Program.
+A kit program is a Python file with a function build() that returns a kit.Program. A program
+that reads ports (the keyboard) may also set SIM_INPUTS = {port: bytes}: what ',' reads in the
+simulator runs below (the profile and --report). Without it every ',' reads 0xFF, and a
+program that waits for a key spins until the instruction limit.
 Next to the image this writes what the viewer (tools/viewer) looks for:
     <name>.map       the boot sector's labels (from nasm)
     <name>.bf.json   which registers hold the brainfuck instruction pointer and the head
@@ -46,13 +49,22 @@ def check_program(code: bytes):
                          f"and needs a 0x00 after the program, so the limit is {PROGRAM_MAX}")
 
 
-def load_kit_program(path):
+def load_kit_module(path):
     spec = importlib.util.spec_from_file_location("cranium_program", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     if not hasattr(mod, "build"):
         raise BuildError(f"{path} has no build() function")
-    return mod.build()
+    return mod
+
+
+def load_kit_program(path):
+    return load_kit_module(path).build()
+
+
+def sim_inputs(mod):
+    """The program's test inputs for the simulator ({port: bytes}), if it names any."""
+    return dict(getattr(mod, "SIM_INPUTS", None) or {})
 
 
 def build_image(code: bytes, name="disk", outdir=None, listing=None):
@@ -89,13 +101,15 @@ def build_image(code: bytes, name="disk", outdir=None, listing=None):
 PROFILE_MAX = 200_000_000
 
 
-def write_profile(prog, path):
-    """Run the program in the simulator and write what it cost, for the viewer."""
+def write_profile(prog, path, inputs=None):
+    """Run the program in the simulator (with inputs {port: bytes} for ',') and write what it
+    cost, for the viewer."""
     from kit.report import simulate
-    r = simulate(prog, profile=True, max_x86=PROFILE_MAX)
+    r = simulate(prog, profile=True, max_x86=PROFILE_MAX, inputs=inputs)
     keep = ("stop", "x86", "x86_scan", "scanned", "fetch", "routines", "out", "profile", "failures")
     with open(path, "w") as f:
         json.dump({**{k: r[k] for k in keep}, "max_x86": PROFILE_MAX,
+                   "inputs": {str(port): bytes(data).hex() for port, data in (inputs or {}).items()},
                    "program_sha1": hashlib.sha1(prog.code()).hexdigest()}, f)
 
 
@@ -106,21 +120,25 @@ def main():
     ap.add_argument("--report", action="store_true", help="run the program in the simulator and print its cost report")
     args = ap.parse_args()
     try:
+        inputs = None
         if args.source.endswith(".py"):
-            prog = load_kit_program(args.source)
+            mod = load_kit_module(args.source)
+            prog, inputs = mod.build(), sim_inputs(mod)
             code, listing = prog.code(), prog.listing()
         else:
             prog, listing = None, None
             code = open(args.source, "rb").read()
         img = build_image(code, args.name, listing=listing)
         if prog is not None:
-            write_profile(prog, os.path.splitext(img)[0] + ".prof.json")
+            write_profile(prog, os.path.splitext(img)[0] + ".prof.json", inputs)
     except BuildError as e:
         sys.exit(f"build failed: {e}")
     print(f"{img}: boot sector + {len(code)} bytes of brainfuck")
     if args.report and prog is not None:
         from kit.report import run_report
-        print(run_report(prog))
+        if inputs:
+            print("simulator inputs: " + ", ".join(f"port {port:#x}: {len(data)} bytes" for port, data in inputs.items()))
+        print(run_report(prog, inputs=inputs))
 
 
 if __name__ == "__main__":

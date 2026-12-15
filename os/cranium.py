@@ -1,5 +1,7 @@
-"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 2: the screen cleared,
-a title on row 0, a prompt and a cursor on row 24, and a line on the debug port.
+"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 3: the screen cleared,
+a title on row 0, a prompt and a cursor on row 24, a line on the debug port, and then a key
+probe: each byte the keyboard sends lands in the cursor's colour cell, so the cursor changes
+colour at every key press and release. After 16 bytes (8 keys) the machine halts.
 
 Build and run (never to the default name: a running viewer may have build/disk.img open):
 
@@ -15,6 +17,10 @@ The screen is a form with fixed places (DESIGN.md, "The screen and home"):
                   colour cell and the next two cells always form a station for port 0x60
     after it      home (0xB8FA0 on): the OS's own cells, right next to the input row
 
+The keyboard is polled (interrupts are off): status port 0x64 reads 0x1C when no byte waits,
+0x1D when one does (measured in QEMU only; ISSUES 19). The wait loop subtracts 0x1C and leaves
+when anything is left: a cheap test, but it trusts that exact idle value.
+
 Boot: the head walks to the screen as os/hi.py does (it lands on 0xB8001, the first colour
 cell), runs straight on to home and clears it, comes back to row 0 and writes the title, then
 clears every character cell after the title with a walking loop that stops on home's second
@@ -24,7 +30,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
-from kit import Program  # noqa: E402
+from kit import Program, Station  # noqa: E402
 
 VERSION = "0.1"
 TITLE = "Cranium " + VERSION
@@ -36,16 +42,59 @@ HOME_CELLS = 12               # cleared at boot: they start as 0x20/0x07, not ze
 CURSOR = ord("_")
 BLANK = 0x60                  # an empty cell after the cursor: character 0x60 (the port), colour 0
 PANEL = 20                    # first row of the reply panel
+IDLE = 0x1C                   # keyboard status with no byte waiting (measured in QEMU)
+PROBE_KEYS = 16               # key bytes the probe shows before it halts
+
+# Scancode set 1: press codes. A release is the press + 0x80.
+SCANCODES = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "7": 0x08,
+             "8": 0x09, "9": 0x0A, "0": 0x0B,
+             "q": 0x10, "w": 0x11, "e": 0x12, "r": 0x13, "t": 0x14, "y": 0x15, "u": 0x16,
+             "i": 0x17, "o": 0x18, "p": 0x19,
+             "a": 0x1E, "s": 0x1F, "d": 0x20, "f": 0x21, "g": 0x22, "h": 0x23, "j": 0x24,
+             "k": 0x25, "l": 0x26,
+             "z": 0x2C, "x": 0x2D, "c": 0x2E, "v": 0x2F, "b": 0x30, "n": 0x31, "m": 0x32,
+             " ": 0x39}
+ESC, BACKSPACE, ENTER = 0x01, 0x0E, 0x1C
+# QEMU's names for the keys, for the monitor's sendkey (tools/qemu.py boot(keys=...))
+QEMU_KEYS = {" ": "spc", "\b": "backspace", "\n": "ret", "\x1b": "esc"}
 
 
-def build():
+def scancodes(text):
+    """The bytes the keyboard sends for typing text: a press and a release per character.
+    "\b" is Backspace, "\n" Enter, "\x1b" Esc."""
+    codes = []
+    for ch in text:
+        sc = {"\b": BACKSPACE, "\n": ENTER, "\x1b": ESC}.get(ch) or SCANCODES[ch]
+        codes += [sc, sc | 0x80]
+    return codes
+
+
+def qemu_keys(text):
+    return [QEMU_KEYS.get(ch, ch) for ch in text]
+
+
+def key_inputs(codes, idle=0):
+    """Simulator inputs for a list of key bytes: for each, `idle` polls that find nothing, then
+    one that finds a byte waiting (port 0x64), and the byte itself (port 0x60)."""
+    return {0x64: bytes([IDLE] * idle + [IDLE + 1]) * len(codes), 0x60: bytes(codes)}
+
+
+# What tools/build.py runs in the simulator for the profile and --report: 8 keys, with idle polls.
+SIM_INPUTS = key_inputs(scancodes("cranium1"), idle=3)
+
+
+def build(probe=PROBE_KEYS):
+    """probe: how many key bytes the key probe shows before the machine halts (0: none; the
+    program halts once the screen is laid out)."""
     p = Program()
     screen = p.frame("screen", SCREEN, lambda row, col: 2 * (80 * row + col))
     colour = p.frame("colour", SCREEN + 1, lambda row, col: 2 * (80 * row + col))
     pad = p.cell(HOME, "pad")                       # always 0: scans from the input row stop here
     end = p.cell(HOME + 1, "end")                   # always 0: the clearing walk stops here
     status = p.station(HOME + 2, 0x64, "status")    # keyboard status; also used for reboot
+    wait = p.cell(HOME + 5, "wait")
     debug = p.station(HOME + 8, 0xE9, "debug")
+    count = p.cell(HOME + 11, "keys to go")
 
     @p.routine
     def to_screen():
@@ -96,6 +145,28 @@ def build():
             p.set(debug.data, ord(ch))
             p.out(debug)
 
+    @p.routine
+    def wait_key():
+        """Poll the keyboard status until a byte waits. 707 x86 per poll that finds nothing."""
+        p.set(wait, 1)
+        with p.loop(wait):
+            p.inp(status)
+            p.sub(status.data, IDLE)
+            with p.when(status.data):
+                p.add(wait, -1)
+
+    @p.routine
+    def key_probe():
+        # The cursor's colour cell and the two after it are a station for port 0x60 (layout()).
+        key = Station(colour[24, 2], 0x60, "key")
+        p.assume(key.lo, 0x60)
+        p.assume(key.hi, 0)
+        p.set(count, probe)
+        with p.loop(count):
+            wait_key()
+            p.inp(key)
+            p.add(count, -1)
+
     to_screen()
     p.goto(pad)
     clear_home()
@@ -103,4 +174,6 @@ def build():
     clear_screen()
     layout()
     say(TITLE + "\n")
+    if probe:
+        key_probe()
     return p

@@ -6,6 +6,9 @@
     tools/qemu.py --dump mem.bin     also save the first megabyte of memory to a file
     tools/qemu.py --count            also count the x86 instructions the interpreter executed
                                      (slow: QEMU logs every instruction; short programs only)
+    tools/qemu.py build/cranium.img --keys h,i,ret,esc
+                                     press keys (QEMU's names, as for the monitor's sendkey)
+                                     once the program is ready (see boot())
 
 As a library: boot(image, ...) returns a Result with the memory dump, the time taken and the
 instruction count. The disk image is never written to (-snapshot).
@@ -31,6 +34,8 @@ class Result:
         self.mem = None           # bytes: the first megabyte, taken after the halt (or timeout)
         self.insns = None         # x86 instructions executed from bf_fetch to hlt (with count=True)
         self.debug_out = b""      # bytes the program wrote to port 0xE9
+        self.exited = False       # QEMU ended by itself (a reset, under -no-reboot); no memory then
+        self.keys_sent = 0        # how many of the keys asked for were pressed
 
     def screen_text(self):
         """The 25 screen rows as text (characters only)."""
@@ -54,8 +59,15 @@ def _labels(image):
     return out
 
 
-def boot(image, timeout=60.0, count=False, extra=()):
-    """Boot the image and wait until the CPU halts in the boot sector (or the timeout)."""
+def boot(image, timeout=60.0, count=False, extra=(), keys=(), ready=b"\n", key_gap=0.1, hold_ms=30):
+    """Boot the image and wait until the CPU halts in the boot sector (or the timeout).
+
+    keys: key names for the monitor's sendkey ("a", "spc", "ret", "backspace", "esc", ...).
+    They are pressed one by one, key_gap seconds apart, each held hold_ms, once the program has
+    written `ready` to the debug port (0xE9): keys pressed while the BIOS is still booting may be
+    lost (ROADMAP.md, "Facts measured tonight"). The last key should be one that makes the
+    program halt, since this then waits for the halt as usual. If QEMU ends by itself (a reset
+    under -no-reboot), Result.exited is set and there is no memory dump."""
     res = Result()
     tmp = tempfile.mkdtemp(prefix="cranium-qemu-")
     dump, log, dbg = (os.path.join(tmp, n) for n in ("mem.bin", "exec.log", "e9.out"))
@@ -73,8 +85,11 @@ def boot(image, timeout=60.0, count=False, extra=()):
     def ask(text, wait=0.05):
         nonlocal buf
         buf = b""
-        p.stdin.write(text.encode() + b"\n")
-        p.stdin.flush()
+        try:
+            p.stdin.write(text.encode() + b"\n")
+            p.stdin.flush()
+        except (BrokenPipeError, OSError):          # QEMU has gone (it exits on a reset)
+            return b""
         end = time.time() + 2.0
         while time.time() < end:
             time.sleep(wait)
@@ -85,8 +100,21 @@ def boot(image, timeout=60.0, count=False, extra=()):
                     break
         return buf
 
+    def debug_out():
+        if os.path.isfile(dbg):
+            with open(dbg, "rb") as f:
+                return f.read()
+        return b""
+
     try:
         while time.time() - t0 < timeout:
+            if res.keys_sent < len(keys) and ready in debug_out():
+                for k in keys:
+                    if p.poll() is not None:
+                        break
+                    ask(f"sendkey {k} {hold_ms}")
+                    res.keys_sent += 1
+                    time.sleep(key_gap)
             out = ask("info registers")
             m = re.search(rb"EIP=([0-9a-f]{8}).*?HLT=(\d)", out, re.S)
             if m and m.group(2) == b"1" and 0x7C00 <= int(m.group(1), 16) < 0x7E00:
@@ -98,16 +126,22 @@ def boot(image, timeout=60.0, count=False, extra=()):
                 break
             time.sleep(0.05)
         res.seconds = time.time() - t0
-        ask(f'pmemsave 0 {MEM:#x} "{dump}"', wait=0.1)
-        ask("quit")
+        if p.poll() is not None:
+            res.exited = True
+        else:
+            ask(f'pmemsave 0 {MEM:#x} "{dump}"', wait=0.1)
+            ask("quit")
     finally:
         try:
             p.wait(timeout=5)
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
-        p.stdin.close()
-        p.stdout.close()
+        for f in (p.stdin, p.stdout):
+            try:
+                f.close()
+            except (BrokenPipeError, OSError):
+                pass
     if os.path.isfile(dump):
         with open(dump, "rb") as f:
             res.mem = f.read()
@@ -155,9 +189,16 @@ def main():
     ap.add_argument("--dump", help="save the first megabyte of memory here")
     ap.add_argument("--count", action="store_true")
     ap.add_argument("--timeout", type=float, default=60.0)
+    ap.add_argument("--keys", default="", help="comma-separated key names to press once the program is ready")
     args = ap.parse_args()
-    r = boot(args.image, timeout=args.timeout, count=args.count)
-    print(f"halted: {r.halted} (EIP {r.eip:#x}) after {r.seconds:.2f} s including the BIOS")
+    keys = [k for k in args.keys.split(",") if k]
+    r = boot(args.image, timeout=args.timeout, count=args.count, keys=keys)
+    if r.exited:
+        print(f"QEMU exited by itself (a reset?) after {r.seconds:.2f} s; {r.keys_sent} of {len(keys)} keys pressed")
+    else:
+        print(f"halted: {r.halted} (EIP {r.eip or 0:#x}) after {r.seconds:.2f} s including the BIOS")
+    if keys and not r.exited:
+        print(f"keys pressed: {r.keys_sent} of {len(keys)}")
     if r.insns is not None:
         print(f"x86 instructions from bf_fetch to hlt: {r.insns}")
     if r.debug_out:

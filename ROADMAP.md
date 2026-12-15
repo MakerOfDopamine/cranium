@@ -107,7 +107,7 @@ Measured on the prototype (main loop 2.8 KB, 37 keys known):
 
 | Thing | Cost |
 |---|---|
-| One idle poll (no key) | 354 x86 |
+| One idle poll (no key) | 354 x86 (corrected 16 Dec: 707; the prototype's run halted after half the polls it divided by) |
 | One key, press and release | about 73,000 x86 (about 40 microseconds in QEMU) |
 | Whole boot to first prompt | 7.15 million, of which the walk to the screen is 6.87 million |
 
