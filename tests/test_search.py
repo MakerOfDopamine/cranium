@@ -166,7 +166,7 @@ class Search(unittest.TestCase):
         ref, _ = t.ref_costs()
         t.set_cap(4 * max(ref) + 1000)
         fam = {code: costs for code, costs, _, _ in tasks.monus_family(t)}
-        self.assertIn(t.ref, fam)
+        self.assertIn("[->>+<[>-<->]>[->>+<]<<<]", list(fam))     # the kit's monus before tools/search
         new = fam["[->[->>+<]>-[+>>+<]<<<]"]
         self.assertTrue(all(x < r for x, r in zip(new, ref)))
 
