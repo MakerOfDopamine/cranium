@@ -65,8 +65,8 @@ TEST_CELL, FLAG, SPARE = 1, 2, 3
 
 def _test_task(name, what, then, orelse, dec=False, then_len=2, else_len=2, maxlen=None):
     """kit.test(cell, then, orelse): the cell is any value; cell+1 and cell+2 are zero and end
-    zero; a body starts and ends with the head on cell+1 and may change the tested cell. With
-    dec, the cell is first decremented (the counter's `add(left, -1)` then `test(left)`)."""
+    zero; then() starts and ends on the cell, orelse() on cell+1, and either may change the
+    tested cell. With dec, the cell is first decremented (the counter's `add(left, -1)` then `test(left)`)."""
     def build(p, c):
         if dec:
             p.add(c(TEST_CELL), -1)
@@ -76,7 +76,8 @@ def _test_task(name, what, then, orelse, dec=False, then_len=2, else_len=2, maxl
     val = (lambda c: (c[TEST_CELL] - 1) & 0xFF) if dec else (lambda c: c[TEST_CELL])
     holes = {}
     if then:
-        holes[1] = Hole(FLAG, lambda c: {TEST_CELL: val(c), FLAG: 0, SPARE: 0}, poison=[TEST_CELL], length=then_len)
+        # then() starts on the tested cell (kit.test's docstring); the kit moves on from there
+        holes[1] = Hole(TEST_CELL, lambda c: {TEST_CELL: val(c), FLAG: 0, SPARE: 0}, poison=[TEST_CELL], length=then_len)
     if orelse:
         holes[2] = Hole(FLAG, lambda c: {TEST_CELL: 0, FLAG: 0, SPARE: 0}, poison=[TEST_CELL], length=else_len)
 
