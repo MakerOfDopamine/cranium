@@ -57,8 +57,15 @@ def build(lines=120):
         p.add(left[i], -1)
 
         def carry():
-            p.add(digit[i].data, -10)
-            p.add(left[i], 10)
+            # digit -= 10 and left += 10 as a loop of 2 on the test's flag (left+1), which is zero
+            # here: longer to run than straight runs, but 5 bytes shorter, and this code is
+            # scanned on every pass and run on one in ten (found by tools/search, task "carry")
+            flag = left[i] + 1
+            p.set(flag, 2)
+            with p.loop(flag):
+                p.add(flag, -1)
+                p.add(digit[i].data, -5)
+                p.add(left[i], 5)
             if i > 0:
                 bump(i - 1)
 
