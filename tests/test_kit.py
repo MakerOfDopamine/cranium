@@ -379,6 +379,27 @@ class SideFile(unittest.TestCase):
         self.assertEqual(lst["spans"], [[0, 7, 1]])
         self.assertEqual(lst["heads"], [[0, 4, BASE, 0], [4, 3, BASE + 1, 0]])
 
+    def test_listing_says_where_each_byte_came_from(self):
+        p = Program()
+        a = p.cell(BASE, "a")
+        b = p.cell(BASE + 1)
+
+        @p.routine
+        def bump(c):
+            p.add(c, 3)          # the line every byte of a bump is charged to
+
+        bump(a)                  # first call
+        bump(b)                  # second call
+        lst = p.listing()
+        self.assertEqual(lst["src"], [[0, 3, 0], [3, 4, 1]])
+        first, second = lst["sources"]
+        self.assertEqual(first["op"], "add")
+        self.assertEqual([c[2] for c in first["at"]][:2], ["bump", "test_listing_says_where_each_byte_came_from"])
+        self.assertEqual(first["at"][0][:2], second["at"][0][:2])   # same line inside bump ...
+        self.assertNotEqual(first["at"][1][1], second["at"][1][1])   # ... called from two lines
+        self.assertTrue(first["at"][0][0].endswith("test_kit.py"))
+        self.assertEqual(lst["cells"], [[BASE, "a"]])                # only named cells
+
     def test_program_size_limit(self):
         p = Program()
         p.right(0x10000)

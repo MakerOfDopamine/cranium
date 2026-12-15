@@ -11,8 +11,9 @@ Next to the image this writes what the viewer (tools/viewer) looks for:
     <name>.bf.json   which registers hold the brainfuck instruction pointer and the head
 and for kit programs
     <name>.b         the brainfuck program exactly as it is on the disk
-    <name>.lst.json  names for it: which routine each byte belongs to, where the head is
-                     expected to be, and the cell values the code relies on
+    <name>.lst.json  names for it: which routine each byte belongs to, the program line (and
+                     kit operation) that emitted it, where the head is expected to be, the
+                     cell values the code relies on, and the names of the cells it uses
 """
 import argparse
 import importlib.util

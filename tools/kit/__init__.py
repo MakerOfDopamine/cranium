@@ -30,7 +30,12 @@ Things the code relies on (a cell being zero, the head being at an address) are 
 side file; the simulator checks every one of them while it runs the program.
 """
 import functools
+import os
+import sys
 from contextlib import contextmanager
+
+_KIT_DIR = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(os.path.dirname(_KIT_DIR))
 
 ABS = "abs"                 # the anchor of cells whose physical address is known
 HEAD_START = 0x17E00        # where boot/boot.asm puts the head
@@ -152,6 +157,10 @@ class Program:
         self._rid_hi = bytearray()        # ... and high byte
         self._heads = {}                  # program offset -> expected head address
         self._asserts = []                # (program offset, address, value)
+        self._srcs, self._src_ids = [], {}  # (file, line, function, kit operation), and their ids
+        self._src = []                    # source id of each emitted byte
+        self._where_now = None            # while flushing a +/- run: where that run was asked for
+        self._names = {}                  # address -> name of a named cell the code reached
 
     # ------------------------------------------------------------------ cells and frames
 
@@ -245,7 +254,37 @@ class Program:
 
     # ------------------------------------------------------------------ emitting
 
+    def _where(self):
+        """Where the code being emitted now was asked for: the outermost kit operation called (set,
+        loop, stride_walk...) and the program's own call chain to it, innermost first, as
+        ((file, line, function), ...), at most 4 deep."""
+        if self._where_now is not None:
+            return self._where_now
+        f, op = sys._getframe(1), None
+        while f is not None and os.path.dirname(os.path.abspath(f.f_code.co_filename)) == _KIT_DIR:
+            if not f.f_code.co_name.startswith("_"):
+                op = f.f_code.co_name
+            f = f.f_back
+        chain = []
+        while f is not None and len(chain) < 4:
+            path = os.path.abspath(f.f_code.co_filename)
+            if os.path.dirname(path) == _KIT_DIR:   # a routine's wrapper: not the program's own code
+                f = f.f_back
+                continue
+            if path.startswith(os.path.join(_ROOT, "tools") + os.sep):
+                break                                # the build tool that loaded the program
+            rel = os.path.relpath(path, _ROOT) if path.startswith(_ROOT + os.sep) else os.path.basename(path)
+            chain.append((rel, f.f_lineno, f.f_code.co_name))
+            f = f.f_back
+        return (op, tuple(chain))
+
     def _emit(self, ch, n=1):
+        where = self._where()
+        sid = self._src_ids.get(where)
+        if sid is None:
+            sid = self._src_ids[where] = len(self._srcs)
+            self._srcs.append(where)
+        self._src.extend([sid] * n)
         rid = self._rstack[-1]
         record = not self._dynamic and self._head.anchor == ABS
         step = {">": 1, "<": -1}.get(ch, 0)
@@ -259,6 +298,8 @@ class Program:
                 self._head = self._head + step
 
     def _goto(self, cell):
+        if cell.name and cell.anchor == ABS:
+            self._names[cell.off & (MEM - 1)] = cell.name
         if cell.anchor != self._head.anchor:
             raise KitError(f"the head is at {self._head}; {cell} is in another frame and can only "
                            "be reached with a travel primitive")
@@ -268,16 +309,20 @@ class Program:
     def _flush(self):
         if self._pend is None:
             return
-        cell, delta = self._pend
+        cell, delta, where = self._pend
         self._pend = None
         d = delta % 256
         if d == 0:
             return
-        self._goto(cell)
-        if d * COST["+"] <= (256 - d) * COST["-"]:
-            self._emit("+", d)
-        else:
-            self._emit("-", 256 - d)
+        self._where_now = where   # charge the run to the line that asked for it, not the next one
+        try:
+            self._goto(cell)
+            if d * COST["+"] <= (256 - d) * COST["-"]:
+                self._emit("+", d)
+            else:
+                self._emit("-", 256 - d)
+        finally:
+            self._where_now = None
 
     def right(self, n=1):
         """Move the head n cells right (left if negative) for what comes next."""
@@ -330,7 +375,7 @@ class Program:
         deps = self._alldeps(cell.key) if k is not None else ()
         self._write(cell, None if k is None else (k + n) % 256, deps)
         if self._pend is None:
-            self._pend = [cell, n]
+            self._pend = [cell, n, self._where()]
         else:
             self._pend[1] += n
 
@@ -716,4 +761,19 @@ class Program:
             "spans": [list(s) for s in self._spans()],
             "heads": heads,
             "asserts": [list(a) for a in self._asserts],
+            # Where each byte came from: "sources" lists {"op": kit operation, "at": [[file, line,
+            # function], ...] innermost first}; "src" is runs of [first offset, count, index].
+            "sources": [{"op": op, "at": [list(c) for c in chain]} for op, chain in self._srcs],
+            "src": self._src_runs(),
+            # Named cells the code reached: [address, name].
+            "cells": [[a, n] for a, n in sorted(self._names.items())],
         }
+
+    def _src_runs(self):
+        runs = []
+        for o, s in enumerate(self._src):
+            if runs and runs[-1][2] == s and runs[-1][0] + runs[-1][1] == o:
+                runs[-1][1] += 1
+            else:
+                runs.append([o, 1, s])
+        return runs
