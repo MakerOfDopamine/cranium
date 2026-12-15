@@ -63,13 +63,40 @@ How this changes a design, in `examples/counter.py` (prints 000, 001, 002, ...):
 
 The head starts at `0x17E00` and the screen is at `0xB8000`: 655,872 cells, more `>` than fit in the program. Measured in QEMU when the interpreter starts: `0x17E00–0x9FBFF` is all zero; `0x9FC00–0x9FFFF` is BIOS data; `0xA0000–0xB7FFF` reads `0xFF` and ignores writes; in `0xB8000–0xBFFFF` every colour byte is `0x07`, and the character bytes hold the BIOS's boot messages on rows 0, 3 and 7.
 
-So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 until the cell under the head holds `0x07`. That is `0xB8001`, the first colour byte (655,872 = 1281 × 512). Each tested cell is put back as it was. The walk costs 6.9 million x86 instructions, once. Memory past the visible screen (`0xB8FA0–0xBFFFF`) keeps what is written to it, so the OS's working cells can live there, next to the screen.
+So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 until the cell under the head holds `0x07`. That is `0xB8001`, the first colour byte (655,872 = 1281 × 512). Each tested cell is put back as it was. The walk costs 6.9 million x86 instructions, once. Memory past the visible screen (`0xB8FA0–0xBFFFF`) keeps what is written to it, so the OS's working cells can live there, next to the screen. It does not start as zero: like the screen, every character cell there holds `0x20` and every colour cell `0x07` (measured in QEMU), so the OS clears the cells it uses first.
+
+### The screen and home
+
+`os/cranium.py` (the OS, built milestone by milestone as `ROADMAP.md` says) does not scroll: moving a line of text costs its value times the distance (rule 4). The screen is a form with fixed places, and the OS's own cells ("home") sit right after it, at most 160 cells from the text being typed.
+
+| Place | Use |
+|---|---|
+| row 0 | title |
+| rows 1–19 | free |
+| rows 20–22 | reply panel |
+| row 23 | column 0's colour cell is 0: the end mark for wiping the panel |
+| row 24 | input: `>` in column 0, a zero character in column 1 (the stop mark), text from column 2 |
+| `0xB8FA0` on | home |
+
+Every cell of row 24 after the cursor holds character `0x60` and colour 0 (black on black, so nothing shows). So the cursor's colour cell and the two cells after it are always a station for port `0x60`, the keyboard: `,` reads a key straight into the picture. The cursor is not a number: it is the first colour cell on row 24 that is 0, found by a scan.
+
+| Home cell | Use |
+|---|---|
+| `0xB8FA0` | landing pad, always 0: scans from the input row stop here |
+| `+1` | always 0: the end mark of the clearing walk at boot |
+| `+2, +3, +4` | keyboard status station (`0x64`); also used for reboot |
+| `+5` | wait flag |
+| `+6` | alive: the main loop runs while it is not 0 |
+| `+7` | Enter was pressed |
+| `+8, +9, +10` | debug-port station (`0xE9`) |
+| `+11` | spare (the key probe's countdown) |
 
 ### Tools
 
 | Command | What it does |
 |---|---|
 | `tools/build.py [program.py] [--report]` | builds `build/disk.img` (default program `os/hi.py`) with the files the viewer reads |
+| `tools/build.py os/cranium.py -o cranium --report` | builds the OS as `build/cranium.img` |
 | `tools/qemu.py [image]` | boots it without a window, waits for the halt, prints the screen |
 | `python3 -m unittest` | all tests (about a minute; some boot QEMU) |
 | `python3 tools/compare spec.py` | compares an original with a candidate improvement: same job first, then cost, with charts. The rules are in `tools/compare/README.md` |
