@@ -400,6 +400,20 @@ class SideFile(unittest.TestCase):
         self.assertTrue(first["at"][0][0].endswith("test_kit.py"))
         self.assertEqual(lst["cells"], [[BASE, "a"]])                # only named cells
 
+    def test_simulator_profile_adds_up(self):
+        p = Program()
+        a, b = cells(p, 2)
+        p.set(a, 3)
+        with p.loop(a):
+            p.add(a, -1)
+            p.add(b, 2)
+        r = Sim(p.code(), meta=p.sim_meta(), profile=True).run()
+        prof = {off: (n, x86) for off, n, x86 in r["profile"]}
+        self.assertEqual(sum(x86 for _, x86 in prof.values()), r["x86"])
+        self.assertEqual(sum(n for n, _ in prof.values()), sum(r["fetch"].values()) + 1)   # + the halt
+        close = p.code().index(b"]")
+        self.assertEqual(prof[close][0], 3)        # the loop's ] is fetched once per pass
+
     def test_program_size_limit(self):
         p = Program()
         p.right(0x10000)

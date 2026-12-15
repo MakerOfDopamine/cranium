@@ -14,6 +14,9 @@ and for kit programs
     <name>.lst.json  names for it: which routine each byte belongs to, the program line (and
                      kit operation) that emitted it, where the head is expected to be, the
                      cell values the code relies on, and the names of the cells it uses
+    <name>.prof.json what one run in the simulator cost (tools/sim): per program byte, how
+                     often it was fetched and its x86 instructions; per routine; port output.
+                     The run stops at the halt, or after PROFILE_MAX x86 instructions
 """
 import argparse
 import importlib.util
@@ -77,6 +80,18 @@ def build_image(code: bytes, name="disk", outdir=None, listing=None):
     return base + ".img"
 
 
+PROFILE_MAX = 200_000_000
+
+
+def write_profile(prog, path):
+    """Run the program in the simulator and write what it cost, for the viewer."""
+    from kit.report import simulate
+    r = simulate(prog, profile=True, max_x86=PROFILE_MAX)
+    keep = ("stop", "x86", "x86_scan", "scanned", "fetch", "routines", "out", "profile", "failures")
+    with open(path, "w") as f:
+        json.dump({**{k: r[k] for k in keep}, "max_x86": PROFILE_MAX}, f)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source", nargs="?", default=os.path.join(ROOT, "os", "hi.py"))
@@ -91,6 +106,8 @@ def main():
             prog, listing = None, None
             code = open(args.source, "rb").read()
         img = build_image(code, args.name, listing=listing)
+        if prog is not None:
+            write_profile(prog, os.path.splitext(img)[0] + ".prof.json")
     except BuildError as e:
         sys.exit(f"build failed: {e}")
     print(f"{img}: boot sector + {len(code)} bytes of brainfuck")

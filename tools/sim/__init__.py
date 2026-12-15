@@ -31,12 +31,12 @@ def ensure_built():
 
 
 class Sim:
-    def __init__(self, code, meta=None, mem=None, peek=(), inputs=None, max_x86=None):
+    def __init__(self, code, meta=None, mem=None, peek=(), inputs=None, max_x86=None, profile=False):
         """meta: side-file text for the simulator (kit.Program.sim_meta()); mem: path of a
         1 MiB memory dump to start from; peek: [(addr, len)]; inputs: {port: bytes} for ','."""
         self.code = bytes(code)
         self.meta, self.mem, self.peek = meta, mem, list(peek)
-        self.inputs, self.max_x86 = inputs or {}, max_x86
+        self.inputs, self.max_x86, self.profile = inputs or {}, max_x86, profile
 
     def run(self, cells=None):
         return self.run_many([cells or {}])[0]
@@ -57,6 +57,8 @@ class Sim:
                 cmd += ["--mem", self.mem]
             if self.max_x86:
                 cmd += ["--max", str(self.max_x86)]
+            if self.profile:
+                cmd += ["--profile"]
             for addr, n in self.peek:
                 cmd += ["--peek", f"{addr}:{n}"]
             for port, data in self.inputs.items():
