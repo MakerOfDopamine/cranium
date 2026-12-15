@@ -12,7 +12,9 @@ original tests two, 0x9FC01 and 0x9FE01, which hold 0 under SeaBIOS).
 
     python3 tools/compare tools/compare/specs/os_walk.py
 
-Original: the commit before the change (2833a7c). Cases: os_cases.py.
+Original: the commit before the change (2833a7c). Candidate: the change's commit (90dbc5b).
+Cases: os_cases.py. Result (16 Dec, at 90dbc5b): Cheaper, 2.3% over 23 scripts, never dearer:
+266,461 x86 less per boot (10,006,993 -> 9,740,532 to boot and Esc), 91 bytes fewer.
 """
 import os
 import sys
@@ -36,4 +38,5 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    # pinned to the change itself, so later changes to os/cranium.py do not alter this comparison
+    return compare.at_commit("90dbc5b", "os/cranium.py")
