@@ -91,13 +91,15 @@ Every cell of row 24 after the cursor holds character `0x60` and colour 0 (black
 | `+8, +9, +10` | debug-port station (`0xE9`) |
 | `+11` | spare (the key probe's countdown) |
 
+Around the cursor's character cell `c` on row 24: `c+1` (its colour) is where the key is read; `c+2`, `c+3` are the station's port (`0x60`, 0); `c+5` is the scancode switch's flag; `c+6` is `0x60`, or home's pad when the line is full; `c+7` marks "a letter was typed". The comments at the top of `os/cranium.py` explain how each key is handled there.
+
 ### Tools
 
 | Command | What it does |
 |---|---|
 | `tools/build.py [program.py] [--report]` | builds `build/disk.img` (default program `os/hi.py`) with the files the viewer reads |
 | `tools/build.py os/cranium.py -o cranium --report` | builds the OS as `build/cranium.img` |
-| `tools/qemu.py [image]` | boots it without a window, waits for the halt, prints the screen |
+| `tools/qemu.py [image] [--keys a,b,ret,esc]` | boots it without a window, presses the keys once the program is ready, waits for the halt, prints the screen |
 | `python3 -m unittest` | all tests (about a minute; some boot QEMU) |
 | `python3 tools/compare spec.py` | compares an original with a candidate improvement: same job first, then cost, with charts. The rules are in `tools/compare/README.md` |
 | `tools/viewer/run.sh "$PWD/build/disk.img"` | the viewer, on the real image (it needs the full path) |

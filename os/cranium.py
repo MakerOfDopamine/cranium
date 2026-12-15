@@ -1,9 +1,18 @@
-"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 5: the screen cleared,
-a title on row 0, a prompt and a cursor on row 24, a line on the debug port, and then a line
-editor: letters, digits and space typed on the keyboard appear at the cursor, Backspace takes
-the last one back, Enter answers "ok" in the reply panel and empties the line. Esc halts the
-machine. A full line (75 characters) refuses further letters. build(probe=n) builds milestone
-3's key probe instead.
+"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 6: a small shell.
+
+The screen is cleared, with a title on row 0 and a prompt and cursor on row 24. A line goes to
+the debug port, and then a line editor runs. Letters, digits and space typed on the keyboard
+appear at the cursor, and Backspace takes the last one back. A full line (75 characters)
+refuses further letters. Enter runs the line as a command and answers in the reply panel
+(row 22):
+
+    help     lists the commands         ver      shows the version
+    clear    empties the panel          halt     stops the machine
+    reboot   restarts it                anything else answers "?"; an empty line empties the panel
+
+A command is known by its first letter, or its first two for the two that start with 'h':
+"hxyz" is help (ROADMAP.md, decision 2). Esc also halts. build(probe=n) builds milestone 3's
+key probe instead.
 
 Build and run (never to the default name: a running viewer may have build/disk.img open):
 
@@ -41,8 +50,10 @@ c+3 also marks "Backspace moved the cursor back", for the colour fix after the s
 Backspace is all local: if c-2 holds a letter (not column 1's zero), c becomes 0x60 and c-2
 the cursor. Enter, like Esc, has to reach home, which is not at a fixed distance from the
 cursor: its case scans there, sets "entered" and scans back. The line is then run at home:
-the panel is wiped and answers, and a walking loop wipes row 24 from the cursor leftwards to
-column 1's zero.
+the panel is wiped; a switch on the line's first letter (row 24 column 2, a fixed cell, with
+column 1's zero as its flag) answers; and a walking loop wipes row 24 from the cursor leftwards
+to column 1's zero. A switch uses its cell up (leaves it 0), so the cells it used are made
+non-zero again first, or the wipe would stop early.
 
 A letter's case only adds to c (the cursor's '_' becomes the letter: 'a' is +2) and marks c+7.
 After the switch, if c+6 is not the pad there is room: c+2 becomes the new cursor and c+3 its
@@ -71,6 +82,7 @@ CURSOR = ord("_")
 BLANK = 0x60                  # an empty cell after the cursor: character 0x60 (the port), colour 0
 PANEL = 20                    # first row of the reply panel
 LINE_MAX = 75                 # characters the input line holds: columns 2 to 76
+HELP = "help ver clear halt reboot"
 IDLE = 0x1C                   # keyboard status with no byte waiting (measured in QEMU)
 PROBE_KEYS = 16               # key bytes the probe shows before it halts
 
@@ -108,9 +120,34 @@ def key_inputs(codes, idle=0):
     return {0x64: bytes([IDLE] * idle + [IDLE + 1]) * len(codes), 0x60: bytes(codes)}
 
 
-# What tools/build.py runs in the simulator for the profile and --report: a line typed with
-# idle polls between the key bytes, then Esc (which halts).
-SIM_INPUTS = key_inputs(scancodes("hello world 42\b\b43\n\x1b"), idle=3)
+# What tools/build.py runs in the simulator for the profile and --report: commands typed with
+# idle polls between the key bytes, ending with "halt".
+SIM_INPUTS = key_inputs(scancodes("help\nver\nhello world 42\b\b43\n\nhalt\n"), idle=3)
+
+
+def text_loop(values):
+    """(passes, step) for making these character values with one loop that adds `step` to
+    each of them per pass, chosen for the fewest bytes; (0, 0) if plain runs are shorter.
+    Bytes counted: the counter's run, `step` per character per pass (plus 2 to move on),
+    and each character's distance from the base."""
+    best, plain = (0, 0), sum(values)
+    for step in range(1, 16):
+        for n in range(1, 128):
+            base = n * step
+            near = [v for v in values if abs(v - base) < v]
+            if len(near) < 2:
+                continue
+            size = 8 + n + len(near) * (step + 2) + sum(abs(v - base) for v in near) + \
+                sum(v for v in values if abs(v - base) >= v)
+            if size < plain:
+                best, plain = (n, step), size
+    return best
+
+
+def BOOT_BYTES(p):
+    """Bytes of the program before the main loop (run once), for size budgets."""
+    once = ("(top level)", "to_screen", "clear_home", "title", "clear_screen", "layout", "say")
+    return sum(size for name, size, _ in p.routines() if name in once)
 
 
 def build(probe=None):
@@ -282,10 +319,26 @@ def build(probe=None):
 
     @p.routine
     def reply(row, text):
-        """Text on a panel row just wiped. About 95 bytes and 900 x86 per character."""
-        for i, ch in enumerate(text):
-            p.assume(screen[PANEL + row, i], 0)
-            p.set(screen[PANEL + row, i], ord(ch))
+        """Text on a panel row just wiped, written as short code: this sits in the main loop, so
+        every byte of it is scanned on every key, and it runs only on Enter. Spaces are left as
+        the 0 the wipe left (it shows as a blank). Characters near one another are made by one
+        loop that adds a base to all of them at once (the cell after the text counts), then a
+        short run each; the rest by a plain run each."""
+        cells = [(screen[PANEL + row, i], ord(ch)) for i, ch in enumerate(text) if ch != " "]
+        for c, _ in cells:
+            p.assume(c, 0)
+        n, step = text_loop([v for _, v in cells])
+        looped = [(c, v) for c, v in cells if n and abs(v - n * step) < v]
+        if n:
+            counter = screen[PANEL + row, len(text)]
+            p.assume(counter, 0)
+            p.set(counter, n)
+            with p.loop(counter):
+                p.add(counter, -1)
+                for c, _ in looped:
+                    p.add(c, step)
+        for c, v in cells:
+            p.add(c, v - n * step if (c, v) in looped else v)
 
     @p.routine
     def wipe_line():
@@ -301,11 +354,47 @@ def build(probe=None):
         p.set(screen[24, 2], CURSOR)
         p.set(colour[24, 2], 0x07)
 
+    def answer(text):
+        def case():
+            reply(2, text)
+        return case
+
+    def halt():
+        reply(2, "halted")
+        p.add(alive, -1)
+
+    def reboot():
+        """0xFE to the keyboard controller's port 0x64 resets the machine (measured in QEMU).
+        In the simulator nothing resets, so the machine is halted as well."""
+        p.set(status.data, 0xFE)
+        p.out(status)
+        p.add(alive, -1)
+
+    def second_letter(cases):
+        """For commands sharing a first letter: switch on the second one, with the first one's
+        cell (used up, so 0) as the flag; then make the second one's cell non-zero again."""
+        def case():
+            p.switch(screen[24, 3], screen[24, 2], {ord(k): f for k, f in cases.items()}, default=answer("?"))
+            p.set(screen[24, 3], 1)
+        return case
+
+    @p.routine
+    def command():
+        p.switch(screen[24, 2], screen[24, 1], {
+            ord("h"): second_letter({"e": answer(HELP), "a": halt}),
+            ord("v"): answer(TITLE),
+            ord("c"): lambda: None,                 # clear: the panel is wiped already
+            ord("r"): reboot,
+            CURSOR: lambda: None,                   # an empty line
+        }, default=answer("?"))
+        p.set(screen[24, 2], 1)
+
     @p.routine
     def run_line():
         wipe_panel()
-        reply(2, "ok")
+        command()
         wipe_line()
+        p.assume(screen[24, 1], 0)                  # column 1, the stop mark
 
     @p.routine
     def main_loop():

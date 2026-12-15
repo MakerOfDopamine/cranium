@@ -66,7 +66,7 @@ def expected_screen(line="", panel=(), cursor_colour=0x07):
         s[2 * i] = ord(ch)
     for r, text in enumerate(panel):
         for i, ch in enumerate(text):
-            s[(cranium.PANEL + r) * 160 + 2 * i] = ord(ch)
+            s[(cranium.PANEL + r) * 160 + 2 * i] = 0 if ch == " " else ord(ch)   # a space is left 0
     s[(cranium.PANEL + 3) * 160 + 1] = 0
     row = 24 * 160
     s[row] = ord(">")
@@ -79,20 +79,20 @@ def expected_screen(line="", panel=(), cursor_colour=0x07):
     return bytes(s)
 
 
-def expected_home(debug_last="\n"):
+def expected_home(status=0):
     h = bytearray(cranium.HOME_CELLS)
-    h[3], h[8], h[9] = 0x64, ord(debug_last), 0xE9
+    h[2], h[3], h[8], h[9] = status, 0x64, ord("\n"), 0xE9
     return bytes(h)
 
 
 class ScreenCase(unittest.TestCase):
-    def assertScreen(self, r, line="", panel=(), **kw):
+    def assertScreen(self, r, line="", panel=(), status=0, **kw):
         got, want = bytes(r["peek"][0]), expected_screen(line, panel, **kw)
         for row in range(25):
             g, w = got[row * 160:(row + 1) * 160], want[row * 160:(row + 1) * 160]
             if g != w:
                 self.fail(f"screen row {row}:\n got  {g.hex(' ')}\n want {w.hex(' ')}")
-        self.assertEqual(bytes(r["peek"][1]).hex(" "), expected_home().hex(" "), "home")
+        self.assertEqual(bytes(r["peek"][1]).hex(" "), expected_home(status).hex(" "), "home")
 
 
 class Banner(ScreenCase):
@@ -177,8 +177,9 @@ class Echo(ScreenCase):
         # a press, its release and Esc are read (Esc halts before its release): 3 x 50 idle polls
         self.assertEqual((idle["x86"] - one["x86"]) / 150, 707, "x86 per idle poll")
         self.assertLess(esc["x86"], 10_200_000, "boot, then Esc")
-        self.assertLess(one["x86"] - esc["x86"], 150_000, "a letter: press and release")
-        self.assertLess(two["x86"] - one["x86"], 150_000, "a second letter")
+        # the main loop grows with each milestone, and every key pays to scan it
+        self.assertLess(one["x86"] - esc["x86"], 250_000, "a letter: press and release")
+        self.assertLess(two["x86"] - one["x86"], 250_000, "a second letter")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_in_qemu(self):
@@ -191,7 +192,12 @@ class Echo(ScreenCase):
         self.assertEqual(q.screen_text()[24][:len(text) + 3], "> " + text + "_")
 
 
-OK = ("", "", "ok")       # the panel after Enter
+def panel(text):
+    """The panel with a reply on row 22."""
+    return ("", "", text)
+
+
+OK = panel("?")          # the panel after Enter on a line that is not a command
 
 
 class LineEditing(ScreenCase):
@@ -204,12 +210,12 @@ class LineEditing(ScreenCase):
         self.assertScreen(typing("\b\b\b\x1b"), line="")
 
     def test_enter_answers_ok_and_empties_the_line(self):
-        r = typing("hello world\n\x1b", idle=1)
+        r = typing("jello world\n\x1b", idle=1)
         self.assertScreen(r, panel=OK)
 
     def test_enter_on_an_empty_line(self):
-        self.assertScreen(typing("\n\x1b"), panel=OK)
-        self.assertScreen(typing("\n\n\x1b"), panel=OK)
+        self.assertScreen(typing("\n\x1b"))           # an empty line empties the panel
+        self.assertScreen(typing("x\n\n\x1b"))
 
     def test_typing_after_enter(self):
         self.assertScreen(typing("abc\nxy\bz\x1b"), line="xz", panel=OK)
@@ -225,17 +231,74 @@ class LineEditing(ScreenCase):
         enter = typing("a\n\x1b", mem=None)
         enter20 = typing("x" * 20 + "\n\x1b", mem=None)
         x20 = typing("x" * 20 + "\x1b", mem=None)
-        self.assertLess(back["x86"] - a["x86"], 150_000, "Backspace")
-        self.assertLess(enter["x86"] - a["x86"], 300_000, "Enter on a 1-letter line")
-        self.assertLess(enter20["x86"] - x20["x86"], 500_000, "Enter on a 20-letter line")
+        self.assertLess(back["x86"] - a["x86"], 250_000, "Backspace")
+        self.assertLess(enter["x86"] - a["x86"], 1_000_000, "Enter on a 1-letter line")
+        self.assertLess(enter20["x86"] - x20["x86"], 1_000_000, "Enter on a 20-letter line")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_in_qemu(self):
         q = qemu.boot(build.build_image(PROG.code(), "cranium", outdir=TMP),
-                      keys=cranium.qemu_keys("hellp\bo\nab\x1b"))
+                      keys=cranium.qemu_keys("jellp\bo\nab\x1b"))
         self.assertTrue(q.halted)
         self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(line="ab", panel=OK))
         self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
+
+
+class Shell(ScreenCase):
+    def test_commands(self):
+        for text, reply in [("help", cranium.HELP), ("ver", cranium.TITLE), ("xyz", "?"), ("h", "?"),
+                            ("hq", "?"), ("he", cranium.HELP), ("vxyz", cranium.TITLE), ("9", "?"),
+                            (" help", "?"), ("e", "?")]:
+            with self.subTest(line=text):
+                self.assertScreen(typing(text + "\n\x1b"), panel=panel(reply))
+
+    def test_clear_and_an_empty_line_empty_the_panel(self):
+        self.assertScreen(typing("help\nclear\n\x1b"))
+        self.assertScreen(typing("ver\n\n\x1b"))
+        self.assertScreen(typing("ver\nc\n\x1b"))
+
+    def test_a_long_line_and_a_full_line(self):
+        self.assertScreen(typing("help me with this\n\x1b"), panel=panel(cranium.HELP))
+        self.assertScreen(typing("h" * 80 + "\n\x1b"), panel=panel("?"))
+        self.assertScreen(typing("v" * 80 + "\nab\x1b"), line="ab", panel=panel(cranium.TITLE))
+
+    def test_halt(self):
+        r = typing("halt\n")
+        self.assertScreen(r, panel=panel("halted"))
+        self.assertEqual(r["out"], [[DEBUG_PORT, b] for b in (cranium.TITLE + "\n").encode()])
+
+    def test_reboot_writes_0xfe_to_port_0x64(self):
+        r = typing("reboot\n")
+        self.assertEqual(r["out"][-1], [0x64, 0xFE])
+        self.assertScreen(r, status=0xFE)
+
+    def test_the_program_runs_its_own_inputs(self):
+        r = run(PROG, inputs=cranium.SIM_INPUTS)
+        self.assertScreen(r, panel=panel("halted"))
+
+    def test_costs(self):
+        esc = typing("\x1b", mem=None)
+        a = typing("a\x1b", mem=None)
+        help_ = typing("help\n\x1b", mem=None)
+        help_typed = typing("help\x1b", mem=None)
+        self.assertLess(len(PROG.code()) - cranium.BOOT_BYTES(PROG), 16_384, "main loop under 16 KB")
+        self.assertLess(a["x86"] - esc["x86"], 300_000, "a letter: press and release")
+        self.assertLess(help_["x86"] - help_typed["x86"], 600_000, "Enter, running help")
+
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_in_qemu(self):
+        img = build.build_image(PROG.code(), "cranium", outdir=TMP)
+        q = qemu.boot(img, keys=cranium.qemu_keys("help\nvez\br\n\x1b"))
+        self.assertEqual(q.keys_sent, 12)
+        self.assertTrue(q.halted)
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(panel=panel(cranium.TITLE)))
+        q = qemu.boot(img, keys=cranium.qemu_keys("help\nhalt\n"))
+        self.assertTrue(q.halted)
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(panel=panel("halted")))
+        self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
+        q = qemu.boot(img, keys=cranium.qemu_keys("ver\nreboot\n"), timeout=20)
+        self.assertTrue(q.exited, "QEMU resets, and exits under -no-reboot")
+        self.assertEqual(q.keys_sent, 11)
 
 
 class Tools(unittest.TestCase):

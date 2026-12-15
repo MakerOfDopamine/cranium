@@ -33,6 +33,10 @@ Deferred: keep the runtime scan and measure. If performance is untenable, change
 Measured (15 Dec, `tools/build.py --report`): a `]` that jumps back costs 26 x86 instructions plus 5 per byte of loop body; a plain `+` costs 9. Bracket scanning is 49% of all instructions executed by "Hi" (`os/hi.py`) and 75% of `examples/counter.py`, a small program with a 210-byte main loop. So scanning is already the largest single cost, and it grows with program size: an OS main loop of 20 KiB would cost about 100,000 instructions per pass before doing anything.
 Not untenable yet ("Hi" boots in well under a second), but this is the number to watch. The boot sector has 280 bytes free, so a faster scheme that still copes with code changing itself may fit; that is a design change for the user to decide.
 
+#### 1.2.1.1: In the shell, a letter costs 210,758 x86, about two thirds of it bracket scanning [Open]
+
+Measured on `os/cranium.py` at milestone 6 (16 Dec, simulator): the main loop is 9,613 bytes, and every key byte pays to scan most of it twice (the `]` of the main loop scans back over all of it; the skipped Enter code is scanned forwards). A letter (press and release) costs 210,758 x86, an idle poll 707, Enter with `help` 362,092. In the simulator's run of the program's own inputs, bracket scanning is 61% of everything executed, and 29% of everything is the main loop's one `]`. That is about 0.1 ms per key in QEMU (estimate, at about 2 billion x86 a second), not noticeable yet, but it grows with every command added. A cheaper bracket scheme (this issue's parent) or a smaller loop (`OPEN-QUESTIONS.md` 26) would cut it.
+
 ### 1.2.2: The head can overwrite the IVT, BIOS data and the interpreter itself [Resolved]
 
 With tape = raw memory there is no protection. Low memory (IVT `0x0000`, BDA `0x0400`) and the interpreter at `0x7C00` can all be clobbered. Accepted by the user as intended behaviour; brainfuck code must stay clear of these areas.
