@@ -419,7 +419,7 @@ class SideFile(unittest.TestCase):
             p.add(a, -1)
             p.add(b, 2)
         r = Sim(p.code(), meta=p.sim_meta(), profile=True).run()
-        prof = {off: (n, x86) for off, n, x86 in r["profile"]}
+        prof = {off: (n, x86) for off, n, x86, _scan in r["profile"]}
         self.assertEqual(sum(x86 for _, x86 in prof.values()), r["x86"])
         self.assertEqual(sum(n for n, _ in prof.values()), sum(r["fetch"].values()) + 1)   # + the halt
         close = p.code().index(b"]")

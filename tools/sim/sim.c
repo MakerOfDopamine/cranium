@@ -9,8 +9,8 @@
  *
  * Use it through tools/sim/__init__.py. Command line:
  *   sim PROGRAM [--mem DUMP] [--meta FILE] [--max N] [--peek ADDR:LEN]... [--in PORT:HEX]... [--profile]
- * --profile adds "profile": [[offset, fetches, x86], ...] for every program byte that was
- * fetched: how often, and the x86 instructions it cost (a bracket's scan counts to it).
+ * --profile adds "profile": [[offset, fetches, x86, scan], ...] for every program byte that was
+ * fetched: how often, the x86 instructions it cost, and how many of those were its bracket scan.
  * Then one job per line on stdin: "ADDR=VAL ADDR=VAL ..." (cells to set before the run; may
  * be empty). For each job it prints one line of JSON.
  *
@@ -66,7 +66,7 @@ typedef struct { uint32_t off, addr; uint8_t val; } vcheck;
 static vcheck *vchecks; static size_t nv; static int32_t *vfirst;   /* index of first check per offset */
 static int nroutines = 1;
 static int profile;
-static uint64_t pfetch[PROG_MAX], pcost[PROG_MAX];   /* --profile: per program offset */
+static uint64_t pfetch[PROG_MAX], pcost[PROG_MAX], pscan[PROG_MAX];   /* --profile: per program offset */
 
 typedef struct { int port; uint8_t *data; size_t len, pos; } inq;
 static inq ins[64]; static int nins;
@@ -119,7 +119,7 @@ static void run_job(char *line, uint64_t max_x86) {
 
     static uint64_t rcost[MAXR], rscan[MAXR];
     memset(rcost, 0, sizeof rcost); memset(rscan, 0, sizeof rscan);
-    memset(pfetch, 0, sizeof pfetch); memset(pcost, 0, sizeof pcost);
+    memset(pfetch, 0, sizeof pfetch); memset(pcost, 0, sizeof pcost); memset(pscan, 0, sizeof pscan);
     uint64_t nfetch[9] = {0}, scanned = 0, x86 = 0, x86scan = 0, comments = 0;
     uint32_t ip = 0, head = HEAD0;        /* ip is the offset in the program segment (wraps at 64 KiB) */
     const char *stop = "halt";
@@ -191,7 +191,7 @@ static void run_job(char *line, uint64_t max_x86) {
         }
     done_op:
         x86 += c + sc; x86scan += sc; rcost[r] += c + sc; rscan[r] += sc;
-        pfetch[at]++; pcost[at] += c + sc;
+        pfetch[at]++; pcost[at] += c + sc; pscan[at] += sc;
         if (stop[0] == 'h' && stop[4] == '-') break;
     }
 done:
@@ -212,7 +212,8 @@ done:
         printf("],\"profile\":[");
         int first = 1;
         for (uint32_t i = 0; i < PROG_MAX; i++)
-            if (pfetch[i]) { printf("%s[%u,%llu,%llu]", first ? "" : ",", i, (unsigned long long)pfetch[i], (unsigned long long)pcost[i]); first = 0; }
+            if (pfetch[i]) { printf("%s[%u,%llu,%llu,%llu]", first ? "" : ",", i, (unsigned long long)pfetch[i],
+                                    (unsigned long long)pcost[i], (unsigned long long)pscan[i]); first = 0; }
     }
     printf("],\"failures\":[");
     for (int i = 0; i < nfail; i++) printf("%s\"%s\"", i ? "," : "", fails[i]);

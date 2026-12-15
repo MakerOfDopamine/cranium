@@ -75,7 +75,8 @@ class Hi(unittest.TestCase):
                     self.assertEqual(json.load(f)["program_sha1"], sha)
             with open(os.path.join(tmp, "x.prof.json")) as f:
                 prof = json.load(f)
-            self.assertEqual(sum(c for _, _, c in prof["profile"]), prof["x86"])
+            self.assertEqual(sum(c for _, _, c, _ in prof["profile"]), prof["x86"])
+            self.assertEqual(sum(s for _, _, _, s in prof["profile"]), prof["x86_scan"])
             build.build_image(b"+", "x", outdir=tmp)          # a raw program under the same name
             self.assertFalse(os.path.exists(os.path.join(tmp, "x.lst.json")))
             self.assertFalse(os.path.exists(os.path.join(tmp, "x.prof.json")))
