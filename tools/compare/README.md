@@ -94,11 +94,11 @@ Drawn from the result file only (`python3 tools/compare --chart-from build/compa
 
 - Every axis is linear and starts at zero. No cut or logarithmic axes: they make small differences look large or large ones small.
 - One unit per panel. Instructions and bytes are never on the same axis.
-- The original is always blue, the candidate always orange. The lighter end of a bar is the part spent matching brackets.
+- Dark surface, monospace type. The original is always blue, the candidate always orange. The dim end of a bar is the part spent matching brackets.
 - Every bar carries its number, and the candidate's bar its percentage change.
 - The per-case panel shows candidate minus original for every case, sorted: above the line the candidate is dearer.
 - The caption carries the commit, the date, the spec and where each version came from.
-- The colours are the first two of the dataviz reference palette, which is checked for colour-blind readers. I could not re-run that check here (it needs `node`, which is not installed). Nothing depends on colour alone: every bar is also named on the axis.
+- The colours are the first two of the dataviz reference palette in its dark-surface steps, which is checked for colour-blind readers. I could not re-run that check here (it needs `node`, which is not installed). Nothing depends on colour alone: every bar is also named on the axis.
 
 ## Writing a spec
 
