@@ -202,3 +202,8 @@ The simulator's `,` reads `0xFF` once a port's queue is empty, so a program wait
 # 21: The input line had no length limit; the 76th character broke home [Resolved]
 
 On the roadmap's prototype, flag cells a few cells right of the cursor reached into home once the line held 76 characters, and wiped the keyboard status station. Fixed in `os/cranium.py` from the start (16 Dec; the user's choice for tonight: a full line refuses letters): a letter's case only marks a cell, and afterwards the cursor moves on only if the cell three columns on is not home's pad. Otherwise the letter is taken back and the `_` restored. The line holds 75 characters (columns 2 to 76), and the highest cell any flag uses is home's second cell, which is otherwise always 0. Tested with 74, 75, 76 and 80 letters: the row and home are as expected.
+
+# 22: The OS sends to the first serial port without setting it up [Open]
+
+`os/cranium.py` writes its banner to COM1 (port `0x3F8`) with no set-up of the serial chip (speed, data bits, FIFO). QEMU accepts the bytes as they are (measured: `tools/qemu.py` now saves them with `-serial file:`). Real hardware probably needs the chip's registers written first (from memory, not checked). Cheap to add when there is a real machine to test on: a few more port writes at boot.
+

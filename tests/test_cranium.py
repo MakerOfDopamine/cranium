@@ -59,16 +59,18 @@ def debug_text(r):
     return bytes(v for port, v in r["out"] if port == DEBUG_PORT).decode()
 
 
-def expected_screen(line="", panel=(), cursor_colour=0x07, clock=""):
+def expected_screen(line="", panel=(), cursor_colour=0x07, clock="", mem=""):
     """The whole screen as it should be: title, panel rows (texts), the input row holding `line`,
-    and the clock's text on row 23."""
+    and the clock's and the memory size's text on row 23."""
     s = bytearray([0, 0x07] * 2000)
     r23 = 23 * 160
-    for col in (cranium.CMOS, cranium.CMOS + 1, cranium.CMOS + 3):
-        s[r23 + 2 * col + 1] = 0                  # the clock's working cells, black on black
+    for col in (cranium.CMOS, cranium.CMOS + 1, cranium.CMOS + 3, cranium.CMOS + 5, cranium.CMOS + 7):
+        s[r23 + 2 * col + 1] = 0                  # the clock chip's working cells, black on black
     s[r23 + 2 * (cranium.CMOS + 1)] = 0x70
     for i, ch in enumerate(clock):
         s[r23 + 2 * (cranium.CLOCK + i)] = ord(ch)
+    for i, ch in enumerate(mem):
+        s[r23 + 2 * (cranium.MEM + i)] = ord(ch)
     for i, ch in enumerate(cranium.TITLE):
         s[2 * i] = ord(ch)
     for r, text in enumerate(panel):
@@ -89,6 +91,7 @@ def expected_screen(line="", panel=(), cursor_colour=0x07, clock=""):
 def expected_home(status=0):
     h = bytearray(cranium.HOME_CELLS)
     h[2], h[3], h[8], h[9] = status, 0x64, ord("\n"), 0xE9
+    h[12], h[13], h[14] = ord("\n"), 0xF8, 0x03
     return bytes(h)
 
 
@@ -185,8 +188,8 @@ class Echo(ScreenCase):
         self.assertEqual((idle["x86"] - one["x86"]) / 150, 707, "x86 per idle poll")
         self.assertLess(esc["x86"], 10_200_000, "boot, then Esc")
         # the main loop grows with each milestone, and every key pays to scan it
-        self.assertLess(one["x86"] - esc["x86"], 250_000, "a letter: press and release")
-        self.assertLess(two["x86"] - one["x86"], 250_000, "a second letter")
+        self.assertLess(one["x86"] - esc["x86"], 300_000, "a letter: press and release")
+        self.assertLess(two["x86"] - one["x86"], 300_000, "a second letter")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_in_qemu(self):
@@ -238,7 +241,7 @@ class LineEditing(ScreenCase):
         enter = typing("a\n\x1b", mem=None)
         enter20 = typing("x" * 20 + "\n\x1b", mem=None)
         x20 = typing("x" * 20 + "\x1b", mem=None)
-        self.assertLess(back["x86"] - a["x86"], 250_000, "Backspace")
+        self.assertLess(back["x86"] - a["x86"], 300_000, "Backspace")
         self.assertLess(enter["x86"] - a["x86"], 1_000_000, "Enter on a 1-letter line")
         self.assertLess(enter20["x86"] - x20["x86"], 1_000_000, "Enter on a 20-letter line")
 
@@ -272,7 +275,7 @@ class Shell(ScreenCase):
     def test_halt(self):
         r = typing("halt\n")
         self.assertScreen(r, panel=panel("halted"))
-        self.assertEqual(r["out"], [[DEBUG_PORT, b] for b in (cranium.TITLE + "\n").encode()])
+        self.assertEqual([o for o in r["out"] if o[0] != 0x3F8], [[DEBUG_PORT, b] for b in (cranium.TITLE + "\n").encode()])
 
     def test_reboot_writes_0xfe_to_port_0x64(self):
         r = typing("reboot\n")
@@ -281,7 +284,7 @@ class Shell(ScreenCase):
 
     def test_the_program_runs_its_own_inputs(self):
         r = run(PROG, inputs=cranium.SIM_INPUTS)
-        self.assertScreen(r, panel=panel("halted"), clock="12:34:56")
+        self.assertScreen(r, panel=panel("halted"), clock="12:34:56", mem="3C00")
 
     def test_costs(self):
         esc = typing("\x1b", mem=None)
@@ -318,7 +321,7 @@ class Clock(ScreenCase):
     def test_time_shows_the_bcd_registers(self):
         r = clock_typing("time\n\x1b", [0x12, 0x34, 0x56])
         self.assertScreen(r, clock="12:34:56")
-        self.assertEqual([o for o in r["out"] if o[0] != DEBUG_PORT], [[0x70, 4], [0x70, 2], [0x70, 0]])
+        self.assertEqual([o for o in r["out"] if o[0] == 0x70], [[0x70, 4], [0x70, 2], [0x70, 0]])
 
     def test_every_digit(self):
         for regs, text in [([0x00, 0x00, 0x00], "00:00:00"), ([0x23, 0x59, 0x59], "23:59:59"),
@@ -346,6 +349,44 @@ class Clock(ScreenCase):
         self.assertTrue(seconds.isdigit() and 5 <= int(seconds) < 40, seconds)
         self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(clock="12:34:" + seconds))
         self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
+
+
+class MemoryAndSerial(ScreenCase):
+    def test_mem_shows_two_registers_in_hex(self):
+        r = clock_typing("mem\n\x1b", [0x3C, 0x00])
+        self.assertScreen(r, mem="3C00")
+        self.assertEqual([o for o in r["out"] if o[0] == 0x70], [[0x70, 0x18], [0x70, 0x17]])
+
+    def test_every_byte_in_hex(self):
+        for b in range(0, 256, 2):
+            r = clock_typing("mem\n\x1b", [b, b + 1])
+            got = bytes(r["peek"][0][23 * 160 + 2 * cranium.MEM:23 * 160 + 2 * cranium.MEM + 8:2]).decode()
+            self.assertEqual(got, f"{b:02X}{b + 1:02X}")
+
+    def test_mem_then_time_then_another_command(self):
+        r = clock_typing("mem\ntime\nver\nmem\nx\x1b", [0xFF, 0xFE, 0x01, 0x02, 0x03, 0x7C, 0x00])
+        self.assertScreen(r, mem="7C00", clock="01:02:03", line="x")
+
+    def test_the_banner_goes_to_the_serial_port_too(self):
+        r = typing("\x1b")
+        self.assertEqual(bytes(v for port, v in r["out"] if port == 0x3F8).decode(), cranium.TITLE + "\n")
+        self.assertEqual(r["out"][-1], [DEBUG_PORT, ord("\n")], "the debug port's newline comes last")
+
+    def test_costs(self):
+        m = clock_typing("mem\x1b", [0xFF, 0xFF], mem=None)
+        mn = clock_typing("mem\n\x1b", [0xFF, 0xFF], mem=None)
+        self.assertLess(mn["x86"] - m["x86"], 2_500_000, "Enter with mem, FFFF")
+        self.assertLess(len(PROG.code()) - cranium.BOOT_BYTES(PROG), 16_384, "main loop under 16 KB")
+
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_in_qemu(self):
+        img = build.build_image(PROG.code(), "cranium", outdir=TMP)
+        for megabytes, text in ((16, "3C00"), (32, "7C00")):
+            q = qemu.boot(img, keys=cranium.qemu_keys("mem\n\x1b"), extra=["-m", str(megabytes)])
+            self.assertTrue(q.halted)
+            self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(mem=text))
+            self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
+            self.assertEqual(q.serial_out.decode(), cranium.TITLE + "\n")
 
 
 class Tools(unittest.TestCase):

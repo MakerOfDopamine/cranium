@@ -1,5 +1,5 @@
-"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 7: a small shell with a
-clock.
+"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 8: a small shell with a
+clock and the memory size. The banner also goes to the first serial port.
 
 The screen is cleared, with a title on row 0 and a prompt and cursor on row 24. A line goes to
 the debug port, and then a line editor runs. Letters, digits and space typed on the keyboard
@@ -10,6 +10,7 @@ refuses further letters. Enter runs the line as a command and answers in the rep
     help     lists the commands         ver      shows the version
     clear    empties the panel          halt     stops the machine
     reboot   restarts it                time     shows the hardware clock's hh:mm:ss on row 23
+    mem      shows the memory above 1 MB, in KB, in hex, on row 23 (columns 54-57)
     anything else answers "?"; an empty line empties the panel
 
 A command is known by its first letter, or its first two for the two that start with 'h':
@@ -87,14 +88,15 @@ TITLE = "Cranium " + VERSION
 SCREEN = 0xB8000
 ROW = SCREEN + 24 * 160       # the input row
 HOME = SCREEN + 4000          # the first cell after the screen
-HOME_CELLS = 12               # cleared at boot: they start as 0x20/0x07, not zero
+HOME_CELLS = 15               # cleared at boot: they start as 0x20/0x07, not zero
 CURSOR = ord("_")
 BLANK = 0x60                  # an empty cell after the cursor: character 0x60 (the port), colour 0
 PANEL = 20                    # first row of the reply panel
 LINE_MAX = 75                 # characters the input line holds: columns 2 to 76
-HELP = "help ver clear time halt reboot"
+HELP = "help ver clear time mem halt reboot"
 CLOCK = 72                    # row 23 column where hh:mm:ss starts
-CMOS = 59                     # row 23 columns 59 to 62: the clock's working cells
+MEM = 54                      # row 23 column where the memory size (4 hex digits) starts
+CMOS = 59                     # row 23 columns 59 to 66: the clock chip's working cells
 IDLE = 0x1C                   # keyboard status with no byte waiting (measured in QEMU)
 PROBE_KEYS = 16               # key bytes the probe shows before it halts
 
@@ -134,8 +136,9 @@ def key_inputs(codes, idle=0):
 
 # What tools/build.py runs in the simulator for the profile and --report: commands typed with
 # idle polls between the key bytes, ending with "halt".
-SIM_INPUTS = {**key_inputs(scancodes("help\nver\ntime\nhello world 42\b\b43\n\nhalt\n"), idle=3),
-              0x71: bytes([0x12, 0x34, 0x56])}         # the clock chip: hours, minutes, seconds (BCD)
+SIM_INPUTS = {**key_inputs(scancodes("help\nver\ntime\nmem\nhello world 42\b\b43\n\nhalt\n"), idle=3),
+              0x71: bytes([0x12, 0x34, 0x56, 0x3C, 0x00])}   # the clock chip: hours, minutes, seconds
+                                                               # (BCD), memory high and low byte
 
 
 def text_loop(values):
@@ -176,6 +179,8 @@ def build(probe=None):
     alive = p.cell(HOME + 6, "alive")               # the main loop runs while this is not 0
     entered = p.cell(HOME + 7, "entered")           # Enter was pressed: run the line
     debug = p.station(HOME + 8, 0xE9, "debug")
+    serial = p.station(HOME + 12, 0x3F8, "com1")    # the first serial port (not set up: QEMU
+                                                    # takes bytes without; real hardware may not)
     count = p.cell(HOME + 11, "keys to go")
 
     @p.routine
@@ -189,6 +194,7 @@ def build(probe=None):
             p.clear(p.cell(HOME + i))
         p.build_station(status)
         p.build_station(debug)
+        p.build_station(serial)
 
     @p.routine
     def title():
@@ -223,7 +229,7 @@ def build(probe=None):
     @p.routine
     def clock_station():
         """Row 23: the clock chip's station and counter, all shown black on black."""
-        for col in (CMOS, CMOS + 1, CMOS + 3):
+        for col in (CMOS, CMOS + 1, CMOS + 3, CMOS + 5, CMOS + 7):
             p.assume(colour[23, col], 0x07)
             p.set(colour[23, col], 0)
         p.assume(screen[23, CMOS + 1], 0)
@@ -231,8 +237,11 @@ def build(probe=None):
 
     @p.routine
     def say(text):
-        """Text to the debug port, each character reached from the one before."""
+        """Text to the serial port and the debug port, each character reached from the one
+        before; the debug port gets each one last, so its last byte means "ready"."""
         for ch in text:
+            p.set(serial.data, ord(ch))
+            p.out(serial)
             p.set(debug.data, ord(ch))
             p.out(debug)
 
@@ -393,39 +402,75 @@ def build(probe=None):
         p.add(alive, -1)
 
     cmos = Station(colour[23, CMOS], 0x70, "cmos")
-    count16 = screen[23, CMOS + 3]                  # its colour cell and the next character are 0
+    count16 = screen[23, CMOS + 3]                  # each counter's colour cell and the next
+    count_lo = screen[23, CMOS + 5]                 # character are 0 (kit.test)
+    count_hi = screen[23, CMOS + 7]
+
+    def read_cmos(reg):
+        """The clock chip's register `reg` into the station's data cell: its number to port 0x70,
+        the answer from port 0x71."""
+        p.set(cmos.data, reg)
+        p.out(cmos)
+        p.add(cmos.lo, 1)
+        p.inp(Station(cmos.data, 0x71, "cmos.answer"))
+        p.add(cmos.lo, -1)
+
+    def counter(c, n):
+        p.assume(c + 1, 0)
+        p.assume(c + 2, 0)                          # kit.test's two zero cells
+        p.set(c, n)
+
+    def digits(tens, ones, hexa):
+        """Count the byte in the station's data cell down into two digit cells: each unit adds
+        1 to `ones`; every 16 units take 16 off it and add 1 to `tens` (a countdown of 16). The
+        clock's bytes are BCD, so a digit never passes 9. For hex (hexa=True), a countdown of 10
+        per digit adds 7 when the digit passes '9', so it goes on at 'A'."""
+        p.set(tens, ord("0"))
+        p.set(ones, ord("0"))
+        counter(count16, 16)
+        if hexa:
+            counter(count_lo, 10)
+            counter(count_hi, 10)
+        for c in (tens, ones, count16, count_lo, count_hi):
+            p.forget(c)                             # the loop changes them
+        with p.loop(cmos.data):
+            p.add(cmos.data, -1)
+            p.add(ones, 1)
+            p.add(count16, -1)
+            if hexa:
+                p.add(count_lo, -1)
+                p.test(count_lo, orelse=lambda: p.add(ones, 7))     # '9' + 1 + 7 = 'A'
+
+            def carry():
+                p.add(ones, -16 - (7 if hexa else 0))
+                p.add(tens, 1)
+                p.add(count16, 16)
+                if hexa:
+                    p.add(count_lo, 16)             # it was 10 - 16: back to 10
+                    p.add(count_hi, -1)
+                    p.test(count_hi, orelse=lambda: p.add(tens, 7))
+            p.test(count16, orelse=carry)
+        for c in (count16, count_lo, count_hi) if hexa else (count16,):
+            p.clear(c)
 
     @p.routine
     def clock():
         """hh:mm:ss on row 23 from the clock chip's registers 4, 2 and 0 (BCD)."""
         p.assume(cmos.data, 0)
         for reg, col in ((4, CLOCK), (2, CLOCK + 3), (0, CLOCK + 6)):
-            tens, ones = screen[23, col], screen[23, col + 1]
-            p.set(tens, ord("0"))
-            p.set(ones, ord("0"))
-            p.set(cmos.data, reg)
-            p.out(cmos)                             # ask for the register ...
-            p.add(cmos.lo, 1)
-            p.inp(Station(cmos.data, 0x71, "cmos.answer"))    # ... and read it from port 0x71
-            p.add(cmos.lo, -1)
-            p.assume(count16 + 1, 0)
-            p.assume(count16 + 2, 0)
-            p.set(count16, 16)
-            for c in (tens, ones, count16):
-                p.forget(c)                         # the loop changes them
-            with p.loop(cmos.data):
-                p.add(cmos.data, -1)
-                p.add(ones, 1)
-                p.add(count16, -1)
-
-                def carry():
-                    p.add(ones, -16)
-                    p.add(tens, 1)
-                    p.add(count16, 16)
-                p.test(count16, orelse=carry)
-            p.clear(count16)
+            read_cmos(reg)
+            digits(screen[23, col], screen[23, col + 1], hexa=False)
         for col in (CLOCK + 2, CLOCK + 5):
             p.set(screen[23, col], ord(":"))
+
+    @p.routine
+    def memory():
+        """The memory above 1 MB, in KB, as 4 hex digits on row 23: the clock chip's registers
+        0x18 (high byte) and 0x17 (low byte), as the BIOS set them."""
+        p.assume(cmos.data, 0)
+        for reg, col in ((0x18, MEM), (0x17, MEM + 2)):
+            read_cmos(reg)
+            digits(screen[23, col], screen[23, col + 1], hexa=True)
 
     def second_letter(cases):
         """For commands sharing a first letter: switch on the second one, with the first one's
@@ -443,6 +488,7 @@ def build(probe=None):
             ord("c"): lambda: None,                 # clear: the panel is wiped already
             ord("r"): reboot,
             ord("t"): clock,
+            ord("m"): memory,
             CURSOR: lambda: None,                   # an empty line
         }, default=answer("?"))
         p.set(screen[24, 2], 1)

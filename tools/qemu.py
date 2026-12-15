@@ -34,6 +34,7 @@ class Result:
         self.mem = None           # bytes: the first megabyte, taken after the halt (or timeout)
         self.insns = None         # x86 instructions executed from bf_fetch to hlt (with count=True)
         self.debug_out = b""      # bytes the program wrote to port 0xE9
+        self.serial_out = b""     # bytes the program wrote to the first serial port (0x3F8)
         self.exited = False       # QEMU ended by itself (a reset, under -no-reboot); no memory then
         self.keys_sent = 0        # how many of the keys asked for were pressed
 
@@ -70,10 +71,10 @@ def boot(image, timeout=60.0, count=False, extra=(), keys=(), ready=b"\n", key_g
     under -no-reboot), Result.exited is set and there is no memory dump."""
     res = Result()
     tmp = tempfile.mkdtemp(prefix="cranium-qemu-")
-    dump, log, dbg = (os.path.join(tmp, n) for n in ("mem.bin", "exec.log", "e9.out"))
+    dump, log, dbg, ser = (os.path.join(tmp, n) for n in ("mem.bin", "exec.log", "e9.out", "com1.out"))
     cmd = [QEMU, "-display", "none", "-monitor", "stdio", "-snapshot", "-no-reboot", "-m", "16",
            "-drive", f"format=raw,file={image},if=ide,index=0,media=disk",
-           "-debugcon", f"file:{dbg}"]
+           "-debugcon", f"file:{dbg}", "-serial", f"file:{ser}"]
     if count:
         cmd += ["-accel", "tcg,one-insn-per-tb=on", "-d", "exec,nochain", "-D", log]
     cmd += list(extra)
@@ -148,9 +149,12 @@ def boot(image, timeout=60.0, count=False, extra=(), keys=(), ready=b"\n", key_g
     if os.path.isfile(dbg):
         with open(dbg, "rb") as f:
             res.debug_out = f.read()
+    if os.path.isfile(ser):
+        with open(ser, "rb") as f:
+            res.serial_out = f.read()
     if count and os.path.isfile(log):
         res.insns = _count(log, _labels(image))
-    for f in (dump, log, dbg):
+    for f in (dump, log, dbg, ser):
         if os.path.isfile(f):
             os.remove(f)
     os.rmdir(tmp)
@@ -203,6 +207,8 @@ def main():
         print(f"x86 instructions from bf_fetch to hlt: {r.insns}")
     if r.debug_out:
         print(f"port 0xE9 output: {r.debug_out!r}")
+    if r.serial_out:
+        print(f"serial port output: {r.serial_out!r}")
     if r.mem:
         for i, row in enumerate(r.screen_text()):
             if row:

@@ -74,7 +74,7 @@ So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 u
 | row 0 | title |
 | rows 1–19 | free |
 | rows 20–22 | reply panel |
-| row 23 | column 0's colour cell is 0: the end mark for wiping the panel. Columns 59–62: the clock chip's station and counter, black on black. Columns 72–79: the clock (`time`) |
+| row 23 | column 0's colour cell is 0: the end mark for wiping the panel. Columns 54–57: the memory size (`mem`). Columns 59–66: the clock chip's station and counters, black on black. Columns 72–79: the clock (`time`) |
 | row 24 | input: `>` in column 0, a zero character in column 1 (the stop mark), text from column 2 |
 | `0xB8FA0` on | home |
 
@@ -90,6 +90,7 @@ Every cell of row 24 after the cursor holds character `0x60` and colour 0 (black
 | `+7` | Enter was pressed |
 | `+8, +9, +10` | debug-port station (`0xE9`) |
 | `+11` | spare (the key probe's countdown) |
+| `+12, +13, +14` | first serial port's station (`0x3F8`) |
 
 Around the cursor's character cell `c` on row 24: `c+1` (its colour) is where the key is read; `c+2`, `c+3` are the station's port (`0x60`, 0); `c+5` is the scancode switch's flag; `c+6` is `0x60`, or home's pad when the line is full; `c+7` marks "a letter was typed". The comments at the top of `os/cranium.py` explain how each key is handled there.
 
