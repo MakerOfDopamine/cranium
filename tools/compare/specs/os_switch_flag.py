@@ -6,7 +6,9 @@ Backspace's mark moves from c+3 to c+5, and the 0xE0 case puts c+3 back to 0 whi
 
     python3 tools/compare tools/compare/specs/os_switch_flag.py
 
-Original: the commit before the change (ee472c4). Cases: os_cases.py.
+Original: the commit before the change (ee472c4). Candidate: the change's commit (5865f7e).
+Cases: os_cases.py. Result (16 Dec, at 5865f7e): Cheaper, 0.5% over 23 scripts, never dearer;
+a letter 83,860 -> 80,292 x86, 164 bytes fewer.
 """
 import os
 import sys
@@ -30,4 +32,5 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    # pinned to the change itself, so later changes to os/cranium.py do not alter this comparison
+    return compare.at_commit("5865f7e", "os/cranium.py")
