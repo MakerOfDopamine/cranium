@@ -48,12 +48,12 @@ makes a key byte about three times cheaper. Around the cursor's character cell c
 
     c-2   the character before the cursor (or the zero in column 1: the line is empty)
     c     the cursor '_'               c+1  its colour: the key is read here
-    c+2   0x60, the station's port     c+3  0: the port's high byte
-    c+4   0x60                         c+5  0: the switch's flag
+    c+2   0x60, the station's port     c+3  0: the port's high byte; the switch's flag
+    c+4   0x60                         c+5  0
     c+6   0x60, or home's pad (0)      c+7  0: "a letter was typed"
           when the line is full             (home's second cell when the line is full)
 
-c+3 also marks "Backspace moved the cursor back", for the colour fix after the switch.
+c+5 marks "Backspace moved the cursor back", for the colour fix after the switch.
 
 Backspace is all local: if c-2 holds a letter (not column 1's zero), c becomes 0x60 and c-2
 the cursor. Enter, like Esc, has to reach home, which is not at a fixed distance from the
@@ -325,7 +325,7 @@ def build(probe=None):
             p.goto(colour[24, 1])
             p.scan(2, lands_at=cur + 1)             # the cursor's colour is 0 inside a case
             found_cursor()
-            p.assume(cur + 5, 1)                    # the switch's flag, inside a case
+            p.assume(cur + 3, 1)                    # the switch's flag, inside a case
         return case
 
     def backspace():
@@ -334,7 +334,7 @@ def build(probe=None):
             p.add(cur + 7, 1)
         with p.when(cur + 7):
             p.add(cur - 2, CURSOR)                  # the character's cell (now 0) is the cursor
-            p.add(cur + 3, 1)                       # mark: the old cursor's colour must go to 0
+            p.add(cur + 5, 1)                       # mark: the old cursor's colour must go to 0
 
     def extended():
         """0xE0 comes before the byte of a key outside the typewriter keys (arrows, keypad Enter,
@@ -343,8 +343,10 @@ def build(probe=None):
         here, in the cursor's station (made a station for port 0x64 for the wait), and dropped,
         except keypad Enter (0x1C), which is Enter."""
         p.assume(cur + 2, BLANK)                    # as found_cursor(): no other case has run
-        p.assume(cur + 3, 0)
+        p.assume(cur + 5, 0)
         p.assume(cur + 7, 0)
+        p.assume(cur + 3, 1)                        # the switch's flag, inside a case
+        p.add(cur + 3, -1)                          # the switch's flag: the port's high byte for now
         p.add(cur + 7, 1)
         with p.loop(cur + 7):
             p.add(cur + 2, 0x64 - BLANK)
@@ -354,6 +356,7 @@ def build(probe=None):
             with p.when(cur + 1):
                 p.add(cur + 7, -1)
         p.inp(Station(cur + 1, 0x60, "extended key"))
+        p.add(cur + 3, 1)
         p.add(cur + 1, -ENTER)
         p.add(cur + 7, 1)
         with p.when(cur + 1):                       # not keypad Enter: dropped
@@ -373,10 +376,11 @@ def build(probe=None):
         # 0x20 is added first so that 0xE0 is counted down as 0, the first case, rather than
         # past every case; key releases (0x80 to 0xDF) become 0xA0 to 0xFF, past them all
         p.add(cur + 1, KEY_OFFSET)
-        p.switch(cur + 1, cur + 5, {(sc + KEY_OFFSET) & 0xFF: f for sc, f in cases.items()})
+        # the flag is c+3, two cells from the key, so each level of the switch moves little
+        p.switch(cur + 1, cur + 3, {(sc + KEY_OFFSET) & 0xFF: f for sc, f in cases.items()})
         # key releases and other keys: nothing
         p.add(cur + 1, 0x07)                        # the cursor's colour again ...
-        with p.when(cur + 3):                       # ... unless Backspace moved the cursor back:
+        with p.when(cur + 5):                       # ... unless Backspace moved the cursor back:
             p.add(cur + 1, -0x07)                   # then this cell is the station's high byte
         advance()
 
