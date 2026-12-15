@@ -264,7 +264,7 @@ class Program:
     def _where(self):
         """Where the code being emitted now was asked for: the outermost kit operation called (set,
         loop, stride_walk...) and the program's own call chain to it, innermost first, as
-        ((file, line, function), ...), at most 4 deep."""
+        ((file, line, function), ...), at most 16 deep."""
         if self._where_now is not None:
             return self._where_now
         f, op = sys._getframe(1), None
@@ -273,7 +273,7 @@ class Program:
                 op = f.f_code.co_name
             f = f.f_back
         chain = []
-        while f is not None and len(chain) < 4:
+        while f is not None and len(chain) < 16:
             path = os.path.abspath(f.f_code.co_filename)
             if _not_program(path):                   # a routine's wrapper, contextlib: not the program
                 f = f.f_back
