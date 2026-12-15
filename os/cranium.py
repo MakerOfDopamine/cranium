@@ -168,6 +168,18 @@ def text_loop(values):
     return best
 
 
+def letter_loop(delta):
+    """(passes, step) for adding delta to the cursor's cell with a loop on the cell beside it,
+    if that is fewer bytes than a straight run, else (0, 0). The loop costs about 6 bytes more
+    than its counter's run, its step and the run left over."""
+    best, size = (0, 0), abs(delta)
+    for step in range(-30, 31):
+        for n in range(1, 30):
+            if step and n * abs(step) <= abs(delta) + abs(step) and n + abs(step) + abs(delta - n * step) + 6 < size:
+                best, size = (n, step), n + abs(step) + abs(delta - n * step) + 6
+    return best
+
+
 def BOOT_BYTES(p):
     """Bytes of the program before the main loop (run once), for size budgets."""
     once = ("(top level)", "to_screen", "clear_home", "title", "clear_screen", "layout", "clock_station", "say")
@@ -305,7 +317,19 @@ def build(probe=None):
 
     def typed(ch):
         def case():
-            p.add(cur, ord(ch) - CURSOR)            # the '_' becomes the letter (c+7 is 1 already)
+            # the '_' becomes the letter (c+7 is 1 already). This code is scanned on every key
+            # byte and runs only for its key, so it is made short: a loop counted on c+1 (the
+            # switched cell: 0 inside a case, and 0 again when the loop ends) where that is shorter
+            delta = ord(ch) - CURSOR
+            n, step = letter_loop(delta)
+            if n:
+                p.assume(cur + 1, 0)
+                p.add(cur + 1, n)
+                with p.loop(cur + 1):
+                    p.add(cur + 1, -1)
+                    p.add(cur, step)
+                delta -= n * step
+            p.add(cur, delta)
         return case
 
     def at_home(cell, marked=True):
