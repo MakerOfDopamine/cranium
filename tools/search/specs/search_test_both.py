@@ -1,4 +1,4 @@
-"""kit.test with the shape tools/search found, against the kit before the change (commit de18db5).
+"""kit.test with the shape tools/search found, against the kit before the change (commit dd6e3a1).
 Block "test_both" of tools/search/specs/blocks.py: the tested cell at 0x17E00 holds any value;
 cell+1 and cell+2 are zero (test()'s price); the bodies add 1 to cell+3 (then) or cell+4 (else).
 
@@ -7,7 +7,7 @@ cell+1 and cell+2 are zero (test()'s price); the bodies add 1 to cell+3 (then) o
 import compare
 
 H = 0x17E00
-BASE_COMMIT = "de18db5"          # main, the last commit before the kit change
+BASE_COMMIT = "dd6e3a1"          # main, the last commit before the kit change
 NAME = "search_test_both"
 WHAT = ("kit.test (test_both): cell any value, cell+1 and cell+2 zero and ending zero, "
         "cell+3 and cell+4 zero (the bodies' cells)")

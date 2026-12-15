@@ -21,10 +21,10 @@ WINNERS = [
     (lambda: tasks.when(2), "[\x01[+]]"),
     (tasks.copy, "[+>>+<<]>>[+<<+>+>]"),
     (constants.carry_task, "++[-<<<<----->>>+++++>]"),
-    # the test() shapes the search found (then on cell+1, as main's kit has it)
-    (lambda: tasks.test_both(2), "[>\x01>+<]>-[+\x02>]"),
+    # the test() shapes the search found, with then() on the tested cell as the kit now has it
+    (lambda: tasks.test_both(2), "[\x01>>+<]>-[+\x02>]"),
     (lambda: tasks.test_else(2), "[>>+<]>-[+\x02>]"),
-    (lambda: tasks.test_then(2), "[>\x01>+<]>-[+>]"),
+    (lambda: tasks.test_then(2), "[\x01>>+<]>-[+>]"),
     (lambda: tasks.dec_test(2), "-[>>+<]>-[+\x02>]"),
     (lambda: tasks.dec_test(140), "-[>>+<]>-[+\x02>]"),
     (tasks.monus, "[->[->>+<]>-[+>>+<]<<<]"),
@@ -166,9 +166,9 @@ class Search(unittest.TestCase):
         ref, _ = t.ref_costs()
         t.set_cap(4 * max(ref) + 1000)
         fam = {code: costs for code, costs, _, _ in tasks.monus_family(t)}
-        self.assertIn("[->>+<[>-<->]>[->>+<]<<<]", list(fam))     # the kit's monus before tools/search
+        old = fam["[->>+<[>-<->]>[->>+<]<<<]"]      # the kit's monus before tools/search
         new = fam["[->[->>+<]>-[+>>+<]<<<]"]
-        self.assertTrue(all(x < r for x, r in zip(new, ref)))
+        self.assertTrue(all(x < r for x, r in zip(new, old)))
 
     def test_finds_the_kit_and_the_known_alternatives(self):
         r = tasks.clear().search()

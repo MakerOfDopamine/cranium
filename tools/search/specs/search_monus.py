@@ -1,4 +1,4 @@
-"""kit.monus, built on kit.test, before (commit de18db5) and after test() takes the shape
+"""kit.monus, built on kit.test, before (commit dd6e3a1) and after test() takes the shape
 tools/search found. Block "monus" of tools/search/specs/blocks.py: a at 0x17E00, b at
 0x17E01, b+1 and b+2 zero, over at 0x17E04.
 
@@ -10,7 +10,7 @@ the same in both versions), so over's starting value is not varied.
 import compare
 
 H = 0x17E00
-BASE_COMMIT = "de18db5"
+BASE_COMMIT = "dd6e3a1"
 NAME = "search_monus"
 WHAT = "kit.monus(a, b, over): a, b any value; b+1, b+2 zero; over 0"
 KIND = "snippet"

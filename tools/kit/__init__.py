@@ -510,8 +510,8 @@ class Program:
         """Run then() if the cell is not zero, orelse() if it is, without changing the cell.
         Cost is about 100 whatever the cell holds; a test that copies the cell costs about 100
         per unit of its value. Price: the two cells right of it (cell+1, cell+2) must be zero, and both
-        bodies must leave them zero. The bodies start and must end with the head at cell+1; the
-        kit moves it back there."""
+        bodies must leave them zero. then() starts with the head on the cell, orelse() on cell+1;
+        the kit moves the head on from wherever a body leaves it."""
         flag, spare = cell + 1, cell + 2
         k = self.value(cell)
         if k is not None:                   # decided while building: emit only the live branch
@@ -524,11 +524,11 @@ class Program:
         self._flush()
         self._goto(cell)
         before = self._snapshot()
-        # cell != 0:  [ >  then  > + < ]      marks spare, ends on flag, which is 0
+        # cell != 0:  [ then  >> + < ]      marks spare, ends on flag, which is 0
         # (found by tools/search: the same bytes as setting flag first, and 2 x86 cheaper when
-        # the cell is zero, because the else path then undoes a '-' with a '+')
+        # the cell is zero, because the else path then undoes a '-' with a '+'. The then-body
+        # starts on the cell, so a body that works on the cell moves nothing.)
         self._emit("[")
-        self._emit(">")
         if then:
             then()
         self._require(flag, 0, "at the end of test()'s then-body")
