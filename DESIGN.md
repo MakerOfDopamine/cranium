@@ -72,6 +72,7 @@ So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 u
 | `tools/build.py [program.py] [--report]` | builds `build/disk.img` (default program `os/hi.py`) with the files the viewer reads |
 | `tools/qemu.py [image]` | boots it without a window, waits for the halt, prints the screen |
 | `python3 -m unittest` | all tests (about a minute; some boot QEMU) |
+| `python3 tools/compare spec.py` | compares an original with a candidate improvement: same job first, then cost, with charts. The rules are in `tools/compare/README.md` |
 | `tools/viewer/run.sh "$PWD/build/disk.img"` | the viewer, on the real image (it needs the full path) |
 
 ## Real-mode memory map (reference)

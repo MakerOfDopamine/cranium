@@ -117,3 +117,11 @@ Resolved (15 Dec): the side file now also records the program line (and kit oper
 # 13: The viewer has no automated tests [Open]
 
 Low priority. The kit, simulator and build tool have tests; `tools/viewer/` is checked only by hand and by review rounds. Its stale side-file check, the brainfuck page's sections and step targets, and the watchpoint run-to are not covered.
+
+# 14: The comparison tool cannot compare two versions of the interpreter [Open]
+
+`tools/compare` runs both versions in the one simulator on disk, so it can compare two pieces of brainfuck but not two boot sectors. A faster bracket scheme (ISSUES 1.2.1) is the most likely interpreter change, and judging it needs the old and the new cost tables side by side. Until then such a change has to be measured by hand, under the same rules (`tools/compare/README.md`).
+
+## 14.1: Every case counts once in a comparison's total [Open]
+
+A spec cannot say that some inputs are more common than others. Where real use is uneven (a cell that usually holds a small number), the total can point the wrong way; the per-case chart and the "mixed" verdict show it, but the reader has to notice. Weights per case would fix it once there is real OS code to take the weights from.

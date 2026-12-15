@@ -15,5 +15,6 @@ Needs `nasm`, `qemu-system-i386`, `python3` and a C compiler.
 - `boot/boot.asm`: the boot sector (the interpreter).
 - `tools/kit/`: the Python library the brainfuck is written with.
 - `tools/sim/`: a simulator that counts what a program costs.
+- `tools/compare/`: compares an original with a candidate improvement, fairly; its README is the procedure.
 - `os/`: the OS's brainfuck, as kit programs. `examples/`: small kit programs to read.
 - `ISSUES.md`: known problems. `OPEN-QUESTIONS.md`: decisions waiting for review.
