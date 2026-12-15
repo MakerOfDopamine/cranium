@@ -308,7 +308,13 @@ def build(probe=None):
             to_home()
             p.add(typing, -1)
             p.add(cell, 1 if cell != alive else -1)
-            p.goto(colour[24, 0])
+            # back: left along the characters to column 1's zero (every character from column 2
+            # to 79 is a letter, the cursor or 0x60), then right along the colours to the cursor's.
+            # Shorter code than the straight run of 159 '<' that to_cursor() uses, so cheaper on
+            # every key byte that skips it, and dearer when it runs (only on Enter and Esc).
+            p.goto(screen[24, 79])
+            p.scan(-2, lands_at=screen[24, 1])
+            p.goto(colour[24, 1])
             p.scan(2, lands_at=cur + 1)             # the cursor's colour is 0 inside a case
             found_cursor()
             p.assume(cur + 5, 1)                    # the switch's flag, inside a case
