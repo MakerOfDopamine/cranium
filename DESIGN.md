@@ -63,7 +63,7 @@ How this changes a design, in `examples/counter.py` (prints 000, 001, 002, ...):
 
 The head starts at `0x17E00` and the screen is at `0xB8000`: 655,872 cells, more `>` than fit in the program. Measured in QEMU when the interpreter starts: `0x17E00–0x9FBFF` is all zero; `0x9FC00–0x9FFFF` is BIOS data; `0xA0000–0xB7FFF` reads `0xFF` and ignores writes; in `0xB8000–0xBFFFF` every colour byte is `0x07`, and the character bytes hold the BIOS's boot messages on rows 0, 3 and 7.
 
-So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 until the cell under the head holds `0x07`. That is `0xB8001`, the first colour byte (655,872 = 1281 × 512). Each tested cell is put back as it was. The walk costs 6.9 million x86 instructions, once. Memory past the visible screen (`0xB8FA0–0xBFFFF`) keeps what is written to it, so the OS's working cells can live there, next to the screen. It does not start as zero: like the screen, every character cell there holds `0x20` and every colour cell `0x07` (measured in QEMU), so the OS clears the cells it uses first.
+So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 until the cell under the head holds `0x07`. That is `0xB8001`, the first colour byte (655,872 = 1281 × 512). Each tested cell is put back as it was. The walk costs 6.9 million x86 instructions, once. Memory past the visible screen (`0xB8FA0–0xBFFFF`) keeps what is written to it, so the OS's working cells can live there, next to the screen. It does not start as zero: like the screen, every character cell there holds `0x20` and every colour cell `0x07` (measured in QEMU), so the OS clears the cells it uses first. `os/cranium.py` walks in strides of 4399 instead and lands on `0xB8F8B`, row 24 column 69's colour, next to home where it goes first (ISSUES 3.2.1.1).
 
 ### The screen and home
 
@@ -86,10 +86,10 @@ Every cell of row 24 after the cursor holds character `0x60` and colour 0 (black
 | `+1` | always 0: the end mark of the clearing walk at boot |
 | `+2, +3, +4` | keyboard status station (`0x64`); also used for reboot |
 | `+5` | wait flag |
-| `+6` | alive: the main loop runs while it is not 0 |
+| `+6` | alive: the shell's outer loop runs while it is not 0 |
 | `+7` | Enter was pressed |
 | `+8, +9, +10` | debug-port station (`0xE9`) |
-| `+11` | spare (the key probe's countdown) |
+| `+11` | typing: the shell's inner (key) loop runs while it is not 0; the key probe's countdown in its own build |
 | `+12, +13, +14` | first serial port's station (`0x3F8`) |
 
 Around the cursor's character cell `c` on row 24: `c+1` (its colour) is where the key is read; `c+2`, `c+3` are the station's port (`0x60`, 0), and `c+3` is also the scancode switch's flag; `c+5` marks "Backspace moved the cursor back"; `c+6` is `0x60`, or home's pad when the line is full; `c+7` marks "a letter was typed" (set before the switch, taken off by every case that is not a letter). The comments at the top of `os/cranium.py` explain how each key is handled there.

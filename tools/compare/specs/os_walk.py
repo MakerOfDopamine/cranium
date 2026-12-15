@@ -2,7 +2,16 @@
 0x17E01, landing on 0xB8001 (row 0's first colour byte), as os/hi.py on main. Candidate: strides
 of 4399 from 0x17E01, landing on 0xB8F8B (row 24, column 69's colour byte), 21 cells before
 home, where the boot goes next. Found with tools/search's walk family (walk.candidates, with home
-as the target), the cheapest with no more bytes than now.
+as the target), the cheapest with no more bytes than now. The search, as run:
+
+    import sys; sys.path.insert(0, "tools")
+    from search import walk
+    walk.TARGET = walk.SCREEN + 4000        # home, where the OS goes first, not "Hi"'s row 9
+    out = walk.candidates(walk.start_memory(), max_bytes=60000, strides=range(256, 6000), other_bytes=0)
+    now = next(d for d in out if d["k"] == 1 and d["s"] == 512)     # 6,878,588 x86 (worked out)
+    best = next(d for d in out if d["bytes"] <= now["bytes"])       # k=1 s=4399: 6,612,127
+
+(More bytes buy little: 2,000 more give 6,592,668, 8,000 more 6,562,496, all worked out.)
 
 Rule 7 applies: the walk relies on what the BIOS leaves in memory (ISSUES 3.2). The simulator
 starts from zero RAM, so the candidate was also booted in QEMU and run in the simulator from

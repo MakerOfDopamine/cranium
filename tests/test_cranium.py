@@ -542,8 +542,10 @@ class Model(ScreenCase):
         self.assertLess(enter["x86"] - esc["x86"], 260_000, "Enter on an empty line")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
-    def test_keys_typed_while_a_command_runs(self):
-        # keys pressed with no gap, while mem and time are still at work: the controller holds them
+    def test_keys_sent_with_no_gap(self):
+        # keys sent back to back through the monitor (each sendkey still takes QEMU's monitor at
+        # least 50 ms, far longer than any command runs, so this does not force a key to arrive
+        # while a command is at work; the simulator cannot model that either)
         img = build.build_image(PROG.code(), "cranium", outdir=TMP)
         text = "mem\nhelp\ntime\nverify\nabcdefghij\b\bxy\x1b"
         q = qemu.boot(img, keys=cranium.qemu_keys(text), key_gap=0.0, hold_ms=5)

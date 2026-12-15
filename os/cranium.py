@@ -57,7 +57,9 @@ c+5 marks "Backspace moved the cursor back", for the colour fix after the switch
 
 Backspace is all local: if c-2 holds a letter (not column 1's zero), c becomes 0x60 and c-2
 the cursor. Enter, like Esc, has to reach home, which is not at a fixed distance from the
-cursor: its case scans there, sets "entered" and scans back. The line is then run at home:
+cursor: its case scans there, ends the key loop (`typing`), sets "entered" (Esc: clears
+"alive"), and scans back: left along the characters to column 1's zero, then right to the
+cursor. The line is then run at home, in the outer loop:
 the panel is wiped; a switch on the line's first letter (row 24 column 2, a fixed cell, with
 column 1's zero as its flag) answers; and a walking loop wipes row 24 from the cursor leftwards
 to column 1's zero. A switch uses its cell up (leaves it 0), so the cells it used are made
@@ -443,8 +445,8 @@ def build(probe=None):
 
     @p.routine
     def reply(row, text):
-        """Text on a panel row just wiped, written as short code: this sits in the main loop, so
-        every byte of it is scanned on every key, and it runs only on Enter. Spaces are left as
+        """Text on a panel row just wiped, written as short code: this sits in the shell's outer
+        loop, so every byte of it is scanned on every Enter, and it runs only for its command. Spaces are left as
         the 0 the wipe left (it shows as a blank). Characters near one another are made by one
         loop that adds a base to all of them at once (the cell after the text counts), then a
         short run each; the rest by a plain run each."""
