@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Build Cranium's disk image.
+
+    tools/build.py                 build os/hi.py (the default program) into build/disk.img
+    tools/build.py os/other.py     build another kit program
+    tools/build.py prog.b -o x     build a plain brainfuck file into build/x.img
+
+A kit program is a Python file with a function build() that returns a kit.Program.
+Next to the image this writes what the viewer (tools/viewer) looks for:
+    <name>.map       the boot sector's labels (from nasm)
+    <name>.bf.json   which registers hold the brainfuck instruction pointer and the head
+and for kit programs
+    <name>.b         the brainfuck program exactly as it is on the disk
+    <name>.lst.json  names for it: which routine each byte belongs to, where the head is
+                     expected to be, and the cell values the code relies on
+"""
+import argparse
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+PROGRAM_MAX = 0x10000 - 1     # at least one 0x00 must follow the program inside the 64 KiB load
+BF_JSON = {"ip": "DS:SI", "head": "ES:DI", "fetch": "bf_fetch", "program": "0x7E00"}
+
+
+class BuildError(Exception):
+    pass
+
+
+def check_program(code: bytes):
+    if b"\0" in code:
+        raise BuildError(f"the program has a 0x00 byte at offset {code.index(0)}; "
+                         "0x00 halts the machine (DESIGN.md)")
+    if len(code) > PROGRAM_MAX:
+        raise BuildError(f"the program is {len(code)} bytes; the boot sector loads 64 KiB "
+                         f"and needs a 0x00 after the program, so the limit is {PROGRAM_MAX}")
+
+
+def load_kit_program(path):
+    spec = importlib.util.spec_from_file_location("cranium_program", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    if not hasattr(mod, "build"):
+        raise BuildError(f"{path} has no build() function")
+    return mod.build()
+
+
+def build_image(code: bytes, name="disk", outdir=None, listing=None):
+    """Assemble boot sector + program into <outdir>/<name>.img. Returns the image path."""
+    outdir = outdir or os.path.join(ROOT, "build")
+    os.makedirs(outdir, exist_ok=True)
+    check_program(code)
+    base = os.path.join(outdir, name)
+    with open(base + ".b", "wb") as f:
+        f.write(code)
+    inc = base + ".map.inc"
+    with open(inc, "w") as f:
+        f.write(f"[map all {base}.map]\n")
+    r = subprocess.run(["nasm", "-f", "bin", "-P", inc, f"-DPROGRAM='{base}.b'",
+                        os.path.join(ROOT, "boot", "boot.asm"), "-o", base + ".img"],
+                       capture_output=True, text=True)
+    os.remove(inc)
+    if r.returncode:
+        raise BuildError("nasm failed:\n" + r.stderr)
+    with open(base + ".bf.json", "w") as f:
+        json.dump(BF_JSON, f, indent=2)
+        f.write("\n")
+    if listing is not None:
+        with open(base + ".lst.json", "w") as f:
+            json.dump(listing, f)
+    return base + ".img"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("source", nargs="?", default=os.path.join(ROOT, "os", "hi.py"))
+    ap.add_argument("-o", "--name", default="disk", help="output name inside build/ (default: disk)")
+    ap.add_argument("--report", action="store_true", help="run the program in the simulator and print its cost report")
+    args = ap.parse_args()
+    try:
+        if args.source.endswith(".py"):
+            prog = load_kit_program(args.source)
+            code, listing = prog.code(), prog.listing()
+        else:
+            prog, listing = None, None
+            code = open(args.source, "rb").read()
+        img = build_image(code, args.name, listing=listing)
+    except BuildError as e:
+        sys.exit(f"build failed: {e}")
+    print(f"{img}: boot sector + {len(code)} bytes of brainfuck")
+    if args.report and prog is not None:
+        from kit.report import run_report
+        print(run_report(prog))
+
+
+if __name__ == "__main__":
+    main()
