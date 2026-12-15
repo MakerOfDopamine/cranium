@@ -6,7 +6,9 @@ when its key is pressed, so bytes cost more than the loop's passes.
 
     python3 tools/compare tools/compare/specs/os_letter_loops.py
 
-Original: the commit before the change (8219813). Cases: os_cases.py.
+Original: the commit before the change (8219813). Candidate: the change's commit (debcaec).
+Cases: os_cases.py. Result (16 Dec, at debcaec): Cheaper, 1.0% over 23 scripts, never dearer;
+a letter 74,458 -> 67,106 x86, 382 bytes fewer.
 """
 import os
 import sys
@@ -30,4 +32,5 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    # pinned to the change itself, so later changes to os/cranium.py do not alter this comparison
+    return compare.at_commit("debcaec", "os/cranium.py")
