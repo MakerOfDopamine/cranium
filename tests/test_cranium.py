@@ -125,13 +125,70 @@ class KeyProbe(ScreenCase):
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_in_qemu(self):
-        q = qemu.boot(build.build_image(PROG.code(), "cranium", outdir=TMP), keys=list("cranium1"))
+        prog = cranium.build(probe=cranium.PROBE_KEYS)
+        q = qemu.boot(build.build_image(prog.code(), "probe", outdir=TMP), keys=list("cranium1"))
         self.assertTrue(q.halted)
         self.assertEqual(q.keys_sent, 8)
         self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(cursor_colour=0x82))
         self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
         self.assertEqual(q.screen_text()[0], cranium.TITLE)
         self.assertEqual(q.debug_out.decode(), cranium.TITLE + "\n")
+
+
+def typing(text, idle=0, prog=None, **kw):
+    """Type text (ending with Esc, which halts) into the OS in the simulator."""
+    return run(prog or PROG, inputs=cranium.key_inputs(cranium.scancodes(text), idle=idle), **kw)
+
+
+LONG = "abcdefghijklmnopqrstuvwxyz0123456789 " * 3          # 111 characters
+
+
+class Echo(ScreenCase):
+    def test_esc_alone_halts_with_the_screen_as_laid_out(self):
+        r = typing("\x1b")
+        self.assertScreen(r)
+        self.assertEqual(debug_text(r), cranium.TITLE + "\n")
+
+    def test_typed_text_appears_at_the_cursor(self):
+        for text in ("a", "hello world", "qwertyuiopasdfghjklzxcvbnm", "1234567890", "   x"):
+            with self.subTest(text=text):
+                self.assertScreen(typing(text + "\x1b", idle=2), line=text)
+
+    def test_other_keys_and_releases_do_nothing(self):
+        # arrows (with their 0xE0 prefix), F1, left Shift, Enter and Backspace before milestone 5
+        codes = [0xE0, 0x48, 0xE0, 0xC8, 0x3B, 0xBB, 0x2A, 0xAA, 0x9E] + cranium.scancodes("ok\x1b")
+        r = run(PROG, inputs=cranium.key_inputs(codes))
+        self.assertScreen(r, line="ok")
+
+    def test_sixty_letters(self):
+        self.assertScreen(typing("x" * 60 + "\x1b"), line="x" * 60)
+
+    def test_a_full_line_refuses_letters_and_home_is_untouched(self):
+        for n in (74, 75, 76, 80):
+            with self.subTest(letters=n):
+                self.assertScreen(typing(LONG[:n] + "\x1b"), line=LONG[:min(n, cranium.LINE_MAX)])
+        self.assertEqual(cranium.LINE_MAX, 75)
+
+    def test_costs(self):
+        esc = typing("\x1b", mem=None)
+        one = typing("a\x1b", mem=None)
+        two = typing("am\x1b", mem=None)
+        idle = typing("a\x1b", idle=50, mem=None)
+        # a press, its release and Esc are read (Esc halts before its release): 3 x 50 idle polls
+        self.assertEqual((idle["x86"] - one["x86"]) / 150, 707, "x86 per idle poll")
+        self.assertLess(esc["x86"], 10_200_000, "boot, then Esc")
+        self.assertLess(one["x86"] - esc["x86"], 100_000, "a letter: press and release")
+        self.assertLess(two["x86"] - one["x86"], 100_000, "a second letter")
+
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_in_qemu(self):
+        text = "hello world 42"
+        q = qemu.boot(build.build_image(PROG.code(), "cranium", outdir=TMP),
+                      keys=cranium.qemu_keys(text + "\x1b"))
+        self.assertTrue(q.halted)
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(line=text))
+        self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
+        self.assertEqual(q.screen_text()[24][:len(text) + 3], "> " + text + "_")
 
 
 class Tools(unittest.TestCase):
@@ -146,6 +203,9 @@ class Tools(unittest.TestCase):
             prof = json.load(f)
         self.assertEqual(prof["stop"], "halt")
         self.assertEqual(prof["inputs"]["96"], inputs[0x60].hex())
+        build.write_profile(PROG, path)
+        with open(path) as f:
+            self.assertEqual(json.load(f)["stop"], "limit", "with no keys it waits for Esc for ever")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_qemu_copes_with_a_reset(self):

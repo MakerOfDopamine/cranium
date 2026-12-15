@@ -1,7 +1,8 @@
-"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 3: the screen cleared,
-a title on row 0, a prompt and a cursor on row 24, a line on the debug port, and then a key
-probe: each byte the keyboard sends lands in the cursor's colour cell, so the cursor changes
-colour at every key press and release. After 16 bytes (8 keys) the machine halts.
+"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 4: the screen cleared,
+a title on row 0, a prompt and a cursor on row 24, a line on the debug port, and then echo:
+letters, digits and space typed on the keyboard appear at the cursor. Esc halts the machine.
+A full line (75 characters) refuses further letters. build(probe=n) builds milestone 3's key
+probe instead.
 
 Build and run (never to the default name: a running viewer may have build/disk.img open):
 
@@ -21,6 +22,24 @@ The keyboard is polled (interrupts are off): status port 0x64 reads 0x1C when no
 0x1D when one does (measured in QEMU only; ISSUES 19). The wait loop subtracts 0x1C and leaves
 when anything is left: a cheap test, but it trusts that exact idle value.
 
+The cursor is not a number but a place: the first colour cell on row 24 that is 0 is the one
+after the cursor's, and a scan finds it. Every pass of the main loop waits at home for a key,
+goes to row 24's start (a fixed 159 cells), scans to the cursor, reads the key into the cursor's
+colour cell (c+1; the station is c+1, c+2, c+3), handles it there, and scans on to home (the
+first zero character cell after the cursor is home's pad). Around the cursor's character cell c:
+
+    c-2   the character before the cursor (or the zero in column 1: the line is empty)
+    c     the cursor '_'               c+1  its colour: the key is read here
+    c+2   0x60, the station's port     c+3  0: the port's high byte
+    c+4   0x60                         c+5  0: the switch's flag
+    c+6   0x60, or home's pad (0)      c+7  0: "a letter was typed"
+          when the line is full             (home's second cell when the line is full)
+
+A letter's case only adds to c (the cursor's '_' becomes the letter: 'a' is +2) and marks c+7.
+After the switch, if c+6 is not the pad there is room: c+2 becomes the new cursor and c+3 its
+colour. If c+6 is the pad, the line is full and c gets its '_' back: the letter is refused.
+So the cursor stops at column 77 and no flag ever reaches past home's second cell.
+
 Boot: the head walks to the screen as os/hi.py does (it lands on 0xB8001, the first colour
 cell), runs straight on to home and clears it, comes back to row 0 and writes the title, then
 clears every character cell after the title with a walking loop that stops on home's second
@@ -30,7 +49,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
-from kit import Program, Station  # noqa: E402
+from kit import Cell, Program, Station  # noqa: E402
 
 VERSION = "0.1"
 TITLE = "Cranium " + VERSION
@@ -42,6 +61,7 @@ HOME_CELLS = 12               # cleared at boot: they start as 0x20/0x07, not ze
 CURSOR = ord("_")
 BLANK = 0x60                  # an empty cell after the cursor: character 0x60 (the port), colour 0
 PANEL = 20                    # first row of the reply panel
+LINE_MAX = 75                 # characters the input line holds: columns 2 to 76
 IDLE = 0x1C                   # keyboard status with no byte waiting (measured in QEMU)
 PROBE_KEYS = 16               # key bytes the probe shows before it halts
 
@@ -79,13 +99,14 @@ def key_inputs(codes, idle=0):
     return {0x64: bytes([IDLE] * idle + [IDLE + 1]) * len(codes), 0x60: bytes(codes)}
 
 
-# What tools/build.py runs in the simulator for the profile and --report: 8 keys, with idle polls.
-SIM_INPUTS = key_inputs(scancodes("cranium1"), idle=3)
+# What tools/build.py runs in the simulator for the profile and --report: a line typed with
+# idle polls between the key bytes, then Esc (which halts).
+SIM_INPUTS = key_inputs(scancodes("hello world 42\x1b"), idle=3)
 
 
-def build(probe=PROBE_KEYS):
-    """probe: how many key bytes the key probe shows before the machine halts (0: none; the
-    program halts once the screen is laid out)."""
+def build(probe=None):
+    """probe: build milestone 3's key probe, which shows this many key bytes in the cursor's
+    colour and halts. 0: halt once the screen is laid out."""
     p = Program()
     screen = p.frame("screen", SCREEN, lambda row, col: 2 * (80 * row + col))
     colour = p.frame("colour", SCREEN + 1, lambda row, col: 2 * (80 * row + col))
@@ -93,6 +114,7 @@ def build(probe=PROBE_KEYS):
     end = p.cell(HOME + 1, "end")                   # always 0: the clearing walk stops here
     status = p.station(HOME + 2, 0x64, "status")    # keyboard status; also used for reboot
     wait = p.cell(HOME + 5, "wait")
+    alive = p.cell(HOME + 6, "alive")               # the main loop runs while this is not 0
     debug = p.station(HOME + 8, 0xE9, "debug")
     count = p.cell(HOME + 11, "keys to go")
 
@@ -167,6 +189,74 @@ def build(probe=PROBE_KEYS):
             p.inp(key)
             p.add(count, -1)
 
+    # ------------------------------------------------------------------ the main loop
+    cur = Cell("cursor", 0, "cursor")              # the cursor's character cell, found by scanning
+
+    def found_cursor():
+        """What is true around the cursor whenever the head has just found it."""
+        p.assume(cur + 2, BLANK)
+        for k in (3, 5, 7):
+            p.assume(cur + k, 0)
+
+    @p.routine
+    def to_cursor():
+        p.goto(colour[24, 0])
+        p.scan(2, lands_at=cur + 3)                 # along the colour cells to the first 0
+        found_cursor()
+
+    @p.routine
+    def to_home():
+        p.goto(cur + 4)
+        p.scan(2, lands_at=pad)                     # along the 0x60s after the cursor to the pad
+
+    def typed(ch):
+        def case():
+            p.add(cur, ord(ch) - CURSOR)            # the '_' becomes the letter
+            p.add(cur + 7, 1)
+        return case
+
+    def esc():
+        to_home()
+        p.add(alive, -1)
+        p.goto(colour[24, 0])
+        p.scan(2, lands_at=cur + 1)                 # the cursor's colour is 0 inside a case
+        found_cursor()
+        p.assume(cur + 5, 1)                        # the switch's flag, inside a case
+
+    @p.routine
+    def key():
+        p.inp(Station(cur + 1, 0x60, "key"))
+        cases = {sc: typed(ch) for ch, sc in SCANCODES.items()}
+        cases[ESC] = esc
+        p.switch(cur + 1, cur + 5, cases)          # key releases and other keys: nothing
+        p.add(cur + 1, 0x07)                        # the cursor's colour again
+        advance()
+
+    @p.routine
+    def advance():
+        """A letter was typed at c: move the cursor on, or refuse it if the line is full."""
+        with p.when(cur + 7):
+            # c+7 is 1, as the case left it: from here on it means "full" until room is found
+            with p.when(cur + 6):                   # 0x60, or the pad when the line is full
+                p.assume(cur + 6, BLANK)
+                p.add(cur + 5, 1)
+            with p.when(cur + 5):                   # room
+                p.add(cur + 6, BLANK)
+                p.add(cur + 7, -1)
+                p.add(cur + 2, CURSOR - BLANK)      # the next cell is the cursor now ...
+                p.add(cur + 3, 0x07)                # ... and the station moves on with it
+            with p.when(cur + 7):                   # full: the letter goes, the '_' comes back
+                p.set(cur, CURSOR)
+
+    @p.routine
+    def main_loop():
+        p.set(alive, 1)
+        with p.loop(alive):
+            wait_key()
+            to_cursor()
+            key()
+            to_home()
+
     to_screen()
     p.goto(pad)
     clear_home()
@@ -174,6 +264,8 @@ def build(probe=PROBE_KEYS):
     clear_screen()
     layout()
     say(TITLE + "\n")
-    if probe:
+    if probe is None:
+        main_loop()
+    elif probe:
         key_probe()
     return p

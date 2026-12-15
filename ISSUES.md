@@ -194,3 +194,7 @@ The tests wait for the halt and read memory; nothing could type. Measured on the
 # 20: `tools/build.py --report` and the profile ran an interactive program with no input, to the instruction limit [Resolved]
 
 The simulator's `,` reads `0xFF` once a port's queue is empty, so a program waiting for keys either spins until the limit or reads `0xFF` as a key. Fixed (16 Dec): a kit program may set `SIM_INPUTS = {port: bytes}`; `tools/build.py` passes them to the profile run and to `--report`, says so in the report, and records them in `<name>.prof.json`.
+
+# 21: The input line had no length limit; the 76th character broke home [Resolved]
+
+On the roadmap's prototype, flag cells a few cells right of the cursor reached into home once the line held 76 characters, and wiped the keyboard status station. Fixed in `os/cranium.py` from the start (16 Dec; the user's choice for tonight: a full line refuses letters): a letter's case only marks a cell, and afterwards the cursor moves on only if the cell three columns on is not home's pad. Otherwise the letter is taken back and the `_` restored. The line holds 75 characters (columns 2 to 76), and the highest cell any flag uses is home's second cell, which is otherwise always 0. Tested with 74, 75, 76 and 80 letters: the row and home are as expected.
