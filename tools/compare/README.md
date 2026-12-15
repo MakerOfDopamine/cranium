@@ -33,11 +33,14 @@ The two versions may use different scratch cells, so the tool cannot guess what 
 
 If the versions differ, the tool says where, writes no costs and draws no chart.
 
+**Same starting assumptions.** The checks above are about how a run ends. A version can also need something at the start that the other does not: in the `set72` example the loop version needs the cell to its right to be zero, and the 72 `+` version does not care. The simulator starts with zero memory, so this never shows by itself. State in `WHAT` what both versions may assume at the start. If only one version needs a cell to be zero, either the job really guarantees it (say so), or add cases where that cell is not zero; the version that relied on it will then fail the checks, as it should.
+
 ### 2. A fresh baseline
 
 The original is built and run in the same go as the candidate: same simulator, same starting memory, same inputs. Never compare against a number from an earlier run, a commit message or a document. Those may come from a different kit, simulator or program.
 
-- If the improvement is a change to the kit or to a program, the original is the same program built from the commit before the change: `compare.at_commit("HEAD", "os/hi.py")`. The candidate is the files on disk: `compare.load_program("os/hi.py")`.
+- If the improvement is a change to the kit or to a program, the original is the same program built from the last commit before the change, named by its hash: `compare.at_commit("ff22dfd", "os/hi.py")`. The candidate is the files on disk: `compare.load_program("os/hi.py")`.
+- Name the commit by its hash, not as `HEAD`. Once the improvement is committed, `HEAD` is the improvement, and the comparison would be of the new version against itself. If that ever happens the verdict says so ("the two versions are the same program, byte for byte").
 - The simulator used is always the one on disk, for both. This tool does not compare two versions of the interpreter (`boot/boot.asm`); that needs both cost tables and is a different job.
 
 ### 3. The inputs are fixed before looking
@@ -69,6 +72,7 @@ The wording is fixed in the code (`_verdict`) and is one of:
 | Verdict | Means |
 |---|---|
 | Not comparable | The versions do not do the same job. No costs. |
+| Nothing was compared | The two versions are the same bytes (see rule 2). |
 | No difference | Equal on every case. |
 | Cheaper | Lower total, and not dearer on any case. |
 | Dearer | Higher total, and not cheaper on any case. |
@@ -82,7 +86,7 @@ The simulator starts from memory as measured under QEMU's SeaBIOS (zero RAM, a b
 
 ### 8. Keep the evidence
 
-The result file records the commit, whether there were uncommitted changes, and hashes of the simulator, the boot sector, the kit, the spec and both programs. When quoting a result, give the spec file and the commit so it can be re-run. A result from a tree with uncommitted changes cannot be reproduced by anyone else; commit, then re-run.
+The result file records the commit, whether there were uncommitted changes, and hashes of the simulator, the boot sector, the kit, the spec and both programs. When quoting a result, give the spec file and the commit so it can be re-run. A result from a tree with uncommitted or untracked files cannot be reproduced by anyone else, and its caption says so. To quote a result: commit the change and the spec, then re-run with the original still named by its hash (rule 2).
 
 ## The charts
 
@@ -112,4 +116,5 @@ A spec is a Python file; the fields are listed at the top of `tools/compare/__in
 5. The verdict is "Cheaper", or it is "Mixed" and the dearer cases are stated and argued.
 6. For a kit change: a whole program was compared, not only the snippet.
 7. For code that depends on BIOS memory: it was booted in QEMU too.
-8. The work is committed and the quoted result names the spec and the commit.
+8. Both versions may assume the same things at the start, and `WHAT` says what.
+9. The work is committed, the original is named by its hash, and the quoted result names the spec and the commit.

@@ -122,6 +122,6 @@ Low priority. The kit, simulator and build tool have tests; `tools/viewer/` is c
 
 `tools/compare` runs both versions in the one simulator on disk, so it can compare two pieces of brainfuck but not two boot sectors. A faster bracket scheme (ISSUES 1.2.1) is the most likely interpreter change, and judging it needs the old and the new cost tables side by side. Until then such a change has to be measured by hand, under the same rules (`tools/compare/README.md`).
 
-## 14.1: Every case counts once in a comparison's total [Open]
+# 15: Every case counts once in a comparison's total [Open]
 
-A spec cannot say that some inputs are more common than others. Where real use is uneven (a cell that usually holds a small number), the total can point the wrong way; the per-case chart and the "mixed" verdict show it, but the reader has to notice. Weights per case would fix it once there is real OS code to take the weights from.
+A `tools/compare` spec cannot say that some inputs are more common than others. Where real use is uneven (a cell that usually holds a small number), the total can point the wrong way; the per-case chart and the "mixed" verdict show it, but the reader has to notice. Weights per case would fix it once there is real OS code to take the weights from.

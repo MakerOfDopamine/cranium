@@ -145,7 +145,7 @@ def draw(r, path):
     p = r["provenance"]
     fig.suptitle(r["what"], x=0.02, y=0.995, ha="left", va="top", fontsize=13, fontweight="bold", color=INK)
     fig.text(0.02, 1 - 0.5 / fig.get_figheight(), r["verdict"]["text"], ha="left", va="top", fontsize=10.5, color=INK)
-    cap = (f"Commit {str(p['commit'])[:7]}{' plus uncommitted changes' if p['uncommitted_changes'] else ''}, {p['date'][:10]}. "
+    cap = (f"Commit {str(p['commit'])[:7]}{' plus uncommitted or untracked files' if p['uncommitted_changes'] else ''}, {p['date'][:10]}. "
            f"{n} case{'s' if n != 1 else ''} from {p['spec_file'] or 'a spec built in code'}. "
            f"Original: {o['source']}. Candidate: {c['source']}.\n"
            "Costs are x86 instructions counted by tools/sim (a model of boot/boot.asm, checked against QEMU by the tests). "

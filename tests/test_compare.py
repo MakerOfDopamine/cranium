@@ -29,8 +29,12 @@ class CompareTest(unittest.TestCase):
     def test_same_program_is_no_difference(self):
         r = compare.compare(spec("++[>+<-]", "++[>+<-]"))
         self.assertTrue(r["equivalent"])
-        self.assertEqual(r["verdict"]["code"], "same")
+        self.assertEqual(r["verdict"]["code"], "identical")       # said outright, so it cannot pass as a finding
         self.assertEqual(r["options"]["original"], r["options"]["candidate"])
+
+    def test_different_code_with_equal_cost_is_no_difference(self):
+        r = compare.compare(spec("+>+<", ">+<+"))
+        self.assertEqual(r["verdict"]["code"], "same")
 
     def test_different_result_is_refused_and_has_no_costs(self):
         r = compare.compare(spec("+++", "++"))
@@ -106,8 +110,8 @@ class CompareTest(unittest.TestCase):
                              "original": lambda: compare.at_commit("HEAD", "examples/counter.py", lines=3),
                              "candidate": lambda: compare.load_program("examples/counter.py", lines=3)})
         if r["provenance"]["uncommitted_changes"]:
-            self.skipTest("the working tree has uncommitted changes, so HEAD and disk may differ")
-        self.assertEqual(r["verdict"]["code"], "same")
+            self.skipTest("the working tree has uncommitted or untracked files, so HEAD and disk may differ")
+        self.assertEqual(r["verdict"]["code"], "identical")
         self.assertIn("bump", r["options"]["original"]["routines"])
 
     def test_files_and_chart(self):

@@ -139,7 +139,7 @@ def provenance(spec_file=None):
     def git(*a):
         r = subprocess.run(["git", "-C", ROOT, *a], capture_output=True, text=True)
         return r.stdout.strip() if r.returncode == 0 else None
-    changed = git("status", "--porcelain", "--untracked-files=no")
+    changed = git("status", "--porcelain")      # untracked files count: nobody else has them
     return {
         "date": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "commit": git("rev-parse", "HEAD"),
@@ -234,6 +234,8 @@ def _verdict(r):
     a, b, n = r["options"]["original"]["x86"], r["options"]["candidate"]["x86"], r["case_counts"]
     pct = f"{abs(b - a) / a * 100:.1f}%" if a else "n/a"
     over = "" if r["n_cases"] == 1 else f" summed over {r['n_cases']} cases"
+    if r["options"]["original"]["sha1"] == r["options"]["candidate"]["sha1"]:
+        return {"code": "identical", "text": "Nothing was compared: the two versions are the same program, byte for byte."}
     if b == a and not n["dearer"] and not n["cheaper"]:
         return {"code": "same", "text": "No difference in cost."}
     if b < a and not n["dearer"]:
@@ -282,7 +284,7 @@ def text_report(r):
         out += ["", "cases where the candidate is dearer (worst first, at most 5):"]
         out += [row(f"  {k['name']}", k["original"][0], k["candidate"][0]) for k in worst]
     p = r["provenance"]
-    out += ["", f"commit {str(p['commit'])[:7]}{' + uncommitted changes' if p['uncommitted_changes'] else ''}; "
+    out += ["", f"commit {str(p['commit'])[:7]}{' + uncommitted or untracked files' if p['uncommitted_changes'] else ''}; "
             f"original: {o['source']}; candidate: {c['source']}"]
     return "\n".join(out)
 
