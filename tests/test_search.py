@@ -179,21 +179,24 @@ class Search(unittest.TestCase):
 
 class Walk(unittest.TestCase):
     def test_formula_matches_simulator(self):
-        p = walk.build_hi(1, 512)
         import importlib.util
         spec = importlib.util.spec_from_file_location("hi", os.path.join(ROOT, "os", "hi.py"))
         hi = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hi)
-        self.assertEqual(p.code(), hi.build().code(), "build_hi(1, 512) must be os/hi.py")
+        stride, land = getattr(hi, "STRIDE", 512), walk.SCREEN + getattr(hi, "LANDS", 1)
+        p = walk.build_hi(1, stride, land)
+        self.assertEqual(p.code(), hi.build().code(), "build_hi must emit what os/hi.py emits")
         r = Sim(p.code(), meta=p.sim_meta()).run()
         mem = bytearray(0x100000)
         mem[0xA0000:0xB8000] = b"\xff" * 0x18000
         for a in range(0xB8000, 0xC0000, 2):
             mem[a], mem[a + 1] = 0x20, 0x07
-        c = walk.candidates(bytes(mem), strides=[512])
+        c = walk.candidates(bytes(mem), strides=[stride], max_bytes=0x10000)
         cur = next(d for d in c if d["k"] == 1)
-        moves = walk.TARGET - (walk.SCREEN + 1)
-        self.assertEqual(cur["x86"], r["routines"][1][0] + 5 * moves)
+        self.assertEqual(cur["land"], land)
+        moves = walk.TARGET - land
+        self.assertEqual(cur["x86"], r["routines"][1][0] + (5 * moves if moves > 0 else -7 * moves))
+        self.assertEqual(cur["bytes"], len(p.code()))
 
 
 if __name__ == "__main__":
