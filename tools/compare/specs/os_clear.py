@@ -5,7 +5,9 @@ still ends 0 (a 0 now takes 224 passes instead of none).
 
     python3 tools/compare tools/compare/specs/os_clear.py
 
-Original: the commit before the change (0a0a819). Cases, fixed before the candidate was built:
+Original: the commit before the change (0a0a819). Candidate: the change's commit (7031331).
+Result (16 Dec, at 7031331): Mixed, 13.2% cheaper over 25 cases, cheaper on 24, dearer on the
+screen of every byte value (+979,262); boot to Esc 9,740,532 -> 8,145,194 x86. Cases, fixed before the candidate was built:
 os_cases.py (the simulator's blank screen: every character 0x20), plus two boots with other
 characters on the screen: QEMU's own start screen (SeaBIOS's and iPXE's text on rows 0, 3 and 7,
 taken from QEMU's memory dump, build/search_start.mem; every other character is 0x20, as
@@ -39,4 +41,5 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    # pinned to the change itself, so later changes to os/cranium.py do not alter this comparison
+    return compare.at_commit("7031331", "os/cranium.py")
