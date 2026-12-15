@@ -168,6 +168,7 @@ class Program:
         self._src = []                    # source id of each emitted byte
         self._where_now = None            # while flushing a +/- run: where that run was asked for
         self._names = {}                  # address -> name of a named cell the code reached
+        self._walks = 0                   # walk() frames made so far
 
     # ------------------------------------------------------------------ cells and frames
 
@@ -338,6 +339,13 @@ class Program:
 
     def left(self, n=1):
         self.right(-n)
+
+    def goto(self, cell):
+        """Move the head to the cell for what comes next. Any pending '+'/'-' run is emitted
+        first, so the move starts from where that run left the head (right(cell - head) worked
+        out beforehand would not)."""
+        self._flush()
+        self._goto(cell)
 
     @property
     def head(self):
@@ -658,9 +666,19 @@ class Program:
         self._emit("]")
         self._emit(back, n)
         self._dynamic -= 1
+        self._land(lands_at, until)
+
+    def _land(self, lands_at, val):
+        """The head has moved by a data-dependent amount and is now on lands_at, which holds val.
+        If that is a place found at run time (not a fixed address) in another frame than the
+        head was in, it has just been found again and may be somewhere else than last time: all
+        that was known about cells of that frame is dropped."""
+        if lands_at.anchor != ABS and lands_at.anchor != self._head.anchor:
+            for key in list(self._known):
+                if key[0] == lands_at.anchor:
+                    self._write(Cell(*key), None)
         self._head = Cell(lands_at.anchor, lands_at.off)
-        self._known[lands_at.key] = until
-        self._deps.pop(lands_at.key, None)
+        self._write(lands_at, val)        # a write, so a loop around this knows it is set here
 
     def scan(self, stride, lands_at):
         """Move the head in steps of `stride` while the cell under it is not zero: [>] with a
@@ -672,9 +690,57 @@ class Program:
         self._emit(">" if stride > 0 else "<", abs(stride))
         self._emit("]")
         self._dynamic -= 1
+        self._land(lands_at, 0)
+
+    @contextmanager
+    def walk(self, stride, lands_at, writes=()):
+        """with p.walk(stride, lands_at) as at: ...   a loop that moves: [ body, then stride
+        cells on ]. Each pass works on the cells around `at`, the cell the pass started on, and
+        the next pass starts `stride` cells further. It runs until it starts a pass on a zero
+        cell; the kit then takes the head to be at `lands_at` (checked by the simulator if that
+        is a fixed address). Nothing is known about the cells round `at` at the start of a pass,
+        and the body cannot reach cells outside that frame. `writes`: cells, or (start, end)
+        address ranges, that the walk may have changed; what was known about them is dropped.
+        Cost per pass: the body, the stride's moves, and 26 plus 5 per byte for the ']'."""
+        self._flush()
+        if not stride:
+            raise KitError("walk() needs a stride")
+        self._walks += 1
+        at = Cell(f"walk{self._walks}", 0, "walk")
+        self._dynamic += 1
+        self._emit("[")
+        block = _Block(at, once=True)       # writes inside are recorded, not checked: every
+        self._blocks.append(block)          # pass starts knowing nothing about its frame
+        self._head = at
+        self._write(at, None)
+        try:
+            yield at
+            self._flush()
+            self._goto(at + stride)
+        finally:
+            self._blocks.pop()
+        for key in list(self._deps):
+            self._deps[key] = {d for d in self._deps[key] if d[0] is not block}
+            if not self._deps[key]:
+                del self._deps[key]
+        self._emit("]")
+        self._dynamic -= 1
+        for key in list(self._known):
+            if key[0] == at.anchor:
+                del self._known[key]
+                self._deps.pop(key, None)
+        for w in writes:
+            if isinstance(w, Cell):
+                self._write(w, None)
+            else:
+                lo, hi = w
+                for key in [k for k in self._known if k[0] == ABS and lo <= k[1] < hi]:
+                    self._write(Cell(*key), None)
+                if any(lo < b and a < hi for a, b in self._zero):
+                    raise KitError("walk(writes=...) overlaps memory the kit takes to start as zero; "
+                                   "it cannot forget a whole range of that")
         self._head = Cell(lands_at.anchor, lands_at.off)
-        self._known[lands_at.key] = 0
-        self._deps.pop(lands_at.key, None)
+        self._write(lands_at, 0)
 
     def raw(self, code, lands_at=None, writes=()):
         """Emit brainfuck as given. You say where the head ends up (default: where it was) and

@@ -69,9 +69,22 @@ The head starts at `0x17E00`, the screen is at `0xB8000`, and `0xA0000–0xB7FFF
 `tools/search` (`walk.candidates`) tried every stride from 256 to 2,399 and every number of plain `>` before it, followed on a QEMU memory dump. The cheapest that keeps "Hi" under the 2,400 bytes `tests/test_programs.py` allows is a stride of 2148 from `0x17E01`, landing on `0xB8589` (row 8's colour byte, 23 cells before "Hi"): 6,638,894 x86 against 6,870,094 ("Cheaper", 3.4%; spec `tools/search/specs/search_hi_walk.py` on branch `search/hi-walk`, commit 2d70d82), for 220 more bytes (2,387). It boots in QEMU. It tests no cell of the BIOS data at `0x9FC00–0x9FFFF` (the stride of 512 tests two), so it needs nothing beyond what this issue already records. Waiting for the user's decision.
 A walk cannot do much better: every `>` run inside a loop costs 5 to run and 5 to be scanned by the loop's `]`, so about 10 per cell is the floor (6.56 million for the whole distance); only `>` outside any loop costs 5, and those take a byte each of the 64 KiB program. With 63.6 KiB of program the best walk costs 6.26 million (worked out, not run).
 
-## 3.3: The kit cannot yet express a loop that ends on a different cell than it began [Open]
+## 3.3: The kit cannot yet express a loop that ends on a different cell than it began [Progress]
 
 Walking along an array (each pass one record further) is the brainfuck way to visit data, but the kit's `loop` always returns the head to where it started, and its known-value tracking assumes fixed cells. For now such code needs `Program.raw`, which the kit does not check. Needed before real OS data structures.
+Progress (16 Dec): `Program.walk(stride, lands_at)` is a loop that moves `stride` cells per pass, with the body written relative to the pass's own cell. The landing is checked by the simulator when it is a fixed address. The body is checked only as far as the kit can: every pass starts knowing nothing about its cells, and it cannot reach fixed cells. Still missing: walks that carry a value along, and records of more than one cell's width with known contents (milestone 11 of `ROADMAP.md`).
+
+### 3.3.1: `scan` and `stride_walk` set the landing cell without recording a write [Resolved]
+
+Inside a loop, code after the scan that relied on the landing cell being zero made the loop's check fail, unless the cell was forgotten and assumed again (the prototype in `ROADMAP.md` did that). Fixed (16 Dec): the landing is recorded as a write. Also, a scan that lands in another run-time frame than the head was in forgets everything known about that frame, because the place has been found again and may have moved (the cursor after a key). `os/hi.py` and the examples are the same bytes as before (specs `tools/compare/specs/kit_walk_*.py`, against 3a340db).
+
+### 3.3.2: `p.right(n)` emits a pending `+`/`-` run first, so an `n` worked out from `p.head` beforehand is wrong [Resolved]
+
+There was no way to say "go to this cell". Fixed (16 Dec): `Program.goto(cell)`.
+
+### 3.3.3: The simulator cannot check the head's position for cells found at run time [Open]
+
+The side file records head positions and cell values only for fixed addresses. Code written relative to a scanned place (the cursor on the input row) is unchecked: a wrong offset shows up only as wrong cells somewhere. `tests/test_cranium.py` therefore checks every cell of the input row and of home after each run.
 
 # 4: The assembly viewer has no access control [Open]
 

@@ -324,6 +324,101 @@ class Travel(unittest.TestCase):
         r = Sim(p.code(), meta=p.sim_meta(), peek=[(BASE, 8)]).run({BASE: 5, BASE + 1: 6, BASE + 2: 7, BASE + 4: 1})
         self.assertEqual(r["peek"][0][:5], [5, 6, 7, 33, 3])
 
+    def test_goto_after_a_pending_run_lands_on_the_cell(self):
+        p = Program()
+        a, b, c = cells(p, 3)
+        p.add(c, 3)                 # pending: the head is not on c yet
+        p.goto(a)                   # right(a - head) worked out now would be wrong
+        p.raw("+")                  # raw code: the kit does not know which cell it changes
+        r = Sim(p.code(), meta=p.sim_meta(), peek=[(BASE, 3)]).run()
+        self.assertEqual((r["failures"], r["peek"][0]), ([], [1, 0, 3]))
+
+    def test_a_scan_inside_a_loop_needs_no_forget(self):
+        # Each pass scans right along a run of non-zero cells from a fixed cell to its end,
+        # marks the end, and comes back. Before scan() recorded its landing as a write, closing
+        # the loop failed unless the landing cell was forgotten and assumed again.
+        from kit import Cell
+        p = Program()
+        a, start = p.cell(BASE), p.cell(BASE + 2)
+        end = Cell("end", 0)
+        p.set(a, 3)
+        p.set(start, 1)
+        with p.loop(a):
+            p.add(a, -1)
+            p.goto(start)
+            p.scan(1, lands_at=end)
+            p.add(end, 5)           # the end is now non-zero: the next pass stops one further on
+            p.goto(end)
+            p.scan(-1, lands_at=p.cell(BASE + 1))       # back along the run to the zero at BASE+1
+        r = Sim(p.code(), meta=p.sim_meta(), peek=[(BASE, 8)]).run()
+        self.assertEqual((r["failures"], r["peek"][0]), ([], [0, 0, 1, 5, 5, 5, 0, 0]))
+
+    def test_finding_a_place_again_forgets_what_was_known_there(self):
+        from kit import Cell
+        p = Program()
+        end = Cell("end", 0)
+        p.goto(p.cell(BASE + 1))
+        p.scan(1, lands_at=end)
+        p.set(end + 1, 4)
+        self.assertEqual(p.known(end + 1), 4)
+        p.goto(end + 2)
+        p.scan(-1, lands_at=p.cell(BASE))
+        p.scan(1, lands_at=end)                 # found again: it may be elsewhere now
+        self.assertIsNone(p.known(end + 1))
+        self.assertEqual(p.known(end), 0)
+
+    def test_walk_moves_and_lands(self):
+        # [<[-]>>>] on colour cells: clear the character left of each, stop on a zero colour
+        p = Program()
+        p.goto(p.cell(BASE + 1))
+        with p.walk(2, lands_at=p.cell(BASE + 9)) as at:
+            p.clear(at - 1)
+        p.add(p.cell(BASE + 9), 1)
+        self.assertEqual(p.code(), b">[<[-]>>>]+")
+        start = {BASE + i: 7 if i % 2 else 65 for i in range(9)}
+        r = Sim(p.code(), meta=p.sim_meta(), peek=[(BASE, 11)]).run(start)
+        self.assertEqual((r["failures"], r["peek"][0]), ([], [0, 7, 0, 7, 0, 7, 0, 7, 65, 1, 0]))
+
+    def test_walk_landing_is_checked_by_the_simulator(self):
+        p = Program()
+        with p.walk(1, lands_at=p.cell(BASE + 3)):
+            pass
+        p.add(p.cell(BASE + 3), 1)
+        r = Sim(p.code(), meta=p.sim_meta()).run({BASE: 1, BASE + 1: 1})    # really lands on BASE+2
+        self.assertTrue(r["failures"])
+
+    def test_walk_leftwards_with_several_cells_per_pass(self):
+        # the input line's wipe: each character cell becomes 0x60, its colour 0, right to left
+        p = Program()
+        p.goto(p.cell(BASE + 8))
+        with p.walk(-2, lands_at=p.cell(BASE + 2)) as at:
+            p.set(at, 0x60)
+            p.clear(at + 1)
+        self.assertEqual(p.code(), b">" * 8 + b"[[-]" + b"+" * 0x60 + b">[-]<<<]")
+        start = {BASE + i: 7 if i % 2 else 65 for i in range(3, 10)}
+        r = Sim(p.code(), meta=p.sim_meta(), peek=[(BASE, 11)]).run(start)
+        self.assertEqual(r["failures"], [])
+        self.assertEqual(r["peek"][0], [0, 0, 0, 7, 0x60, 0, 0x60, 0, 0x60, 0, 0])
+
+    def test_walk_forgets_what_it_may_have_written(self):
+        p = Program()
+        a = p.cell(0xB8004)
+        p.set(a, 9)
+        p.goto(p.cell(0xB8001))
+        with p.walk(2, lands_at=p.cell(0xB8011), writes=[(0xB8000, 0xB8010)]) as at:
+            p.clear(at - 1)
+        self.assertIsNone(p.known(a))
+        with self.assertRaises(KitError):
+            with p.walk(1, lands_at=p.cell(BASE), writes=[(BASE, BASE + 4)]):
+                pass
+
+    def test_walk_body_cannot_reach_fixed_cells(self):
+        p = Program()
+        with self.assertRaises(KitError):
+            with p.walk(1, lands_at=p.cell(BASE + 5)):
+                p.add(p.cell(BASE), 1)
+                p.goto(p.cell(BASE + 1))
+
 
 class Ports(unittest.TestCase):
     def test_out_and_in(self):
