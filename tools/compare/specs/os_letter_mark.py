@@ -5,7 +5,9 @@ for key releases and unknown keys) take it off again: less code in the loop ever
 
     python3 tools/compare tools/compare/specs/os_letter_mark.py
 
-Original: the commit before the change (7d8079f). Cases: os_cases.py.
+Original: the commit before the change (7d8079f). Candidate: the change's commit (a18ffc1).
+Cases: os_cases.py. Result (16 Dec, at a18ffc1): Cheaper, 0.8% over 23 scripts, never dearer;
+a letter 80,292 -> 74,458 x86, 293 bytes fewer.
 """
 import os
 import sys
@@ -29,4 +31,5 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    # pinned to the change itself, so later changes to os/cranium.py do not alter this comparison
+    return compare.at_commit("a18ffc1", "os/cranium.py")
