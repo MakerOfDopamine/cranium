@@ -76,8 +76,8 @@ counted down into two digit cells on row 23: every unit adds 1 to the ones digit
 units (a counter at column 62, with the colour cell beside it 0 for kit.test) take 16 off the
 ones and add 1 to the tens. The clock shows what it read; it does not tick.
 
-Boot: the head walks to the screen as os/hi.py does (it lands on 0xB8001, the first colour
-cell), runs straight on to home and clears it, comes back to row 0 and writes the title, then
+Boot: the head walks to the screen as os/hi.py does, but in strides of 4399 (it lands on
+0xB8F8B, row 24 column 69's colour, near home), runs straight on to home and clears it, comes back to row 0 and writes the title, then
 clears every character cell after the title with a walking loop that stops on home's second
 cell (0). The debug line's last byte, a newline, tells a test that the program has got this far.
 """
@@ -102,6 +102,7 @@ HELP = "help ver clear time mem halt reboot"
 CLOCK = 72                    # row 23 column where hh:mm:ss starts
 MEM = 54                      # row 23 column where the memory size (4 hex digits) starts
 CMOS = 59                     # row 23 columns 59 to 66: the clock chip's working cells
+STRIDE = 4399                 # the walk to the screen: cells per step
 IDLE = 0x1C                   # keyboard status with no byte waiting (measured in QEMU)
 PROBE_KEYS = 16               # key bytes the probe shows before it halts
 
@@ -194,7 +195,11 @@ def build(probe=None):
     @p.routine
     def to_screen():
         p.right(1)                                    # onto odd addresses, where the colour bytes are
-        p.stride_walk(512, until=0x07, lands_at=p.cell(SCREEN + 1))
+        # Strides of 4399 from 0x17E01 test zero RAM, then the gap that reads 0xFF, and land on
+        # the first screen cell they test, row 24 column 69's colour, 21 cells before home: no
+        # cell of the BIOS data at 0x9FC00-0x9FFFF is tested (found with tools/search's walk
+        # family; tools/compare/specs/os_walk.py)
+        p.stride_walk(STRIDE, until=0x07, lands_at=colour[24, 69])
 
     @p.routine
     def clear_home():
