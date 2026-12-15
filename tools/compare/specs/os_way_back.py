@@ -6,7 +6,9 @@ left costs more each time it runs, but runs only on Enter and Esc.
 
     python3 tools/compare tools/compare/specs/os_way_back.py
 
-Original: the commit before the change (5ac4f58). Cases: os_cases.py.
+Original: the commit before the change (5ac4f58). Candidate: the change's commit (e26d71e).
+Cases: os_cases.py. Result (16 Dec, at e26d71e): Mixed, 1.0% cheaper summed over 23 scripts,
+cheaper on 22, dearer on 1 (boot then Esc, +1,238 x86); a letter 92,944 -> 83,860 x86.
 """
 import os
 import sys
@@ -30,4 +32,5 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    # pinned to the change itself, so later changes to os/cranium.py do not alter this comparison
+    return compare.at_commit("e26d71e", "os/cranium.py")
