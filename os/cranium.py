@@ -14,7 +14,9 @@ refuses further letters. Enter runs the line as a command and answers in the rep
     anything else answers "?"; an empty line empties the panel
 
 A command is known by its first letter, or its first two for the two that start with 'h':
-"hxyz" is help (ROADMAP.md, decision 2). Esc also halts. build(probe=n) builds milestone 3's
+"hxyz" is help (ROADMAP.md, decision 2). Esc also halts. Keys outside the typewriter keys
+(arrows, the keypad, the media keys) send 0xE0 and a second byte; that byte is read with the
+0xE0 and dropped, except keypad Enter, which is Enter (ISSUES 23). build(probe=n) builds milestone 3's
 key probe instead.
 
 Build and run (never to the default name: a running viewer may have build/disk.img open):
@@ -110,6 +112,8 @@ SCANCODES = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "
              "z": 0x2C, "x": 0x2D, "c": 0x2E, "v": 0x2F, "b": 0x30, "n": 0x31, "m": 0x32,
              " ": 0x39}
 ESC, BACKSPACE, ENTER = 0x01, 0x0E, 0x1C
+EXTENDED = 0xE0                # the prefix of the keys outside the typewriter keys
+KEY_OFFSET = 0x20              # added to a key byte before the switch: 0xE0 becomes 0
 # QEMU's names for the keys, for the monitor's sendkey (tools/qemu.py boot(keys=...))
 QEMU_KEYS = {" ": "spc", "\b": "backspace", "\n": "ret", "\x1b": "esc"}
 
@@ -312,6 +316,32 @@ def build(probe=None):
             p.add(cur - 2, CURSOR)                  # the character's cell (now 0) is the cursor
             p.add(cur + 3, 1)                       # mark: the old cursor's colour must go to 0
 
+    def extended():
+        """0xE0 comes before the byte of a key outside the typewriter keys (arrows, keypad Enter,
+        the media keys), and some of those bytes are a letter's (volume up is 0xE0 0x30, 'b').
+        The keyboard sends the two bytes together, so the byte after it is waited for and read
+        here, in the cursor's station (made a station for port 0x64 for the wait), and dropped,
+        except keypad Enter (0x1C), which is Enter."""
+        p.assume(cur + 2, BLANK)                    # as found_cursor(): no other case has run
+        p.assume(cur + 3, 0)
+        p.assume(cur + 7, 0)
+        p.add(cur + 7, 1)
+        with p.loop(cur + 7):
+            p.add(cur + 2, 0x64 - BLANK)
+            p.inp(Station(cur + 1, 0x64, "key status"))
+            p.add(cur + 2, BLANK - 0x64)
+            p.add(cur + 1, -IDLE)
+            with p.when(cur + 1):
+                p.add(cur + 7, -1)
+        p.inp(Station(cur + 1, 0x60, "extended key"))
+        p.add(cur + 1, -ENTER)
+        p.add(cur + 7, 1)
+        with p.when(cur + 1):                       # not keypad Enter: dropped
+            p.add(cur + 7, -1)
+        with p.when(cur + 7):
+            p.add(cur + 7, -1)                      # zero again, as at_home() expects
+            at_home(entered)()
+
     @p.routine
     def key():
         p.inp(Station(cur + 1, 0x60, "key"))
@@ -319,7 +349,12 @@ def build(probe=None):
         cases[ESC] = at_home(alive)
         cases[ENTER] = at_home(entered)
         cases[BACKSPACE] = backspace
-        p.switch(cur + 1, cur + 5, cases)          # key releases and other keys: nothing
+        cases[EXTENDED] = extended
+        # 0x20 is added first so that 0xE0 is counted down as 0, the first case, rather than
+        # past every case; key releases (0x80 to 0xDF) become 0xA0 to 0xFF, past them all
+        p.add(cur + 1, KEY_OFFSET)
+        p.switch(cur + 1, cur + 5, {(sc + KEY_OFFSET) & 0xFF: f for sc, f in cases.items()})
+        # key releases and other keys: nothing
         p.add(cur + 1, 0x07)                        # the cursor's colour again ...
         with p.when(cur + 3):                       # ... unless Backspace moved the cursor back:
             p.add(cur + 1, -0x07)                   # then this cell is the station's high byte

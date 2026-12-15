@@ -208,3 +208,11 @@ On the roadmap's prototype, flag cells a few cells right of the cursor reached i
 
 `os/cranium.py` writes its banner to COM1 (port `0x3F8`) with no set-up of the serial chip (speed, data bits, FIFO). QEMU accepts the bytes as they are (measured: `tools/qemu.py` now saves them with `-serial file:`). Real hardware probably needs the chip's registers written first (from memory, not checked). Cheap to add when there is a real machine to test on: a few more port writes at boot.
 
+# 23: Media keys typed letters in the shell [Resolved]
+
+Keys outside the typewriter keys send `0xE0` and then a second byte, and for some keys that byte is a letter's: volume up is `0xE0 0x30` (`b`), mute `0xE0 0x20` (`d`), volume down `0xE0 0x2E` (`c`), and next track, previous track, play, stop, calculator and the browser's home key likewise. `os/cranium.py` ignored the `0xE0` and took the second byte as a key. Found on 16 Dec by sweeping every `0xE0 xx` in the simulator and confirmed in QEMU (`volumeup`, `audiomute`, `volumedown` typed `bdc`). Keypad Enter (`0xE0 0x1C`) worked as Enter by the same accident.
+Fixed (16 Dec): `0xE0` is a case of the key switch. It waits for the next byte in the cursor's own station (made a station for port `0x64` for the wait) and drops it, except `0x1C`, keypad Enter, which does what Enter does (`OPEN-QUESTIONS.md` 32). `0x20` is added to the key byte before the switch, so `0xE0` is counted down as 0, the first case, instead of past all the others. Cost (measured, simulator): 421 more bytes in the main loop, and a letter costs 271,662 x86 instead of 262,406. Tests: `tests/test_cranium.py` `ExtendedKeys` (all 256 second bytes; QEMU with the media keys), and `Model`, random key sequences against a model written from the keyboard's side.
+
+# 24: `time` trusts the clock chip to be in BCD, 24-hour mode [Open]
+
+Low priority. `time` shows each nibble of the chip's bytes as a digit. QEMU's chip is in BCD, 24-hour mode, as most BIOSes leave it. In binary mode, or in 12-hour mode (bit 7 of the hours marks PM), the time would show wrong: `0x92` (2 PM in 12-hour mode) as `92`, a binary 59 (`0x3B`) as `3;`. Checked on all 256 values per register in the simulator (`OddSequences.test_time_shows_any_byte_as_two_nibbles`); nothing breaks, the digits are just wrong. Reading status register B (`0x0B`) would tell the modes apart.

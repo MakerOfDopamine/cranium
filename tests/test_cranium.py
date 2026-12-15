@@ -389,6 +389,161 @@ class MemoryAndSerial(ScreenCase):
             self.assertEqual(q.serial_out.decode(), cranium.TITLE + "\n")
 
 
+class ExtendedKeys(ScreenCase):
+    """Keys outside the typewriter keys send 0xE0 and then a byte, and some of those bytes are a
+    letter's: volume up is 0xE0 0x30, 'b' is 0x30 (ISSUES 23)."""
+
+    def test_the_byte_after_0xe0_types_nothing(self):
+        for b in range(256):
+            if b == cranium.ENTER:
+                continue
+            with self.subTest(byte=hex(b)):
+                codes = cranium.scancodes("a") + [cranium.EXTENDED, b] + cranium.scancodes("c\x1b")
+                self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes), mem=None), line="ac")
+
+    def test_keypad_enter_is_enter(self):
+        codes = cranium.scancodes("ver") + [0xE0, 0x1C, 0xE0, 0x9C] + cranium.scancodes("x\x1b")
+        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes, idle=2)), line="x", panel=panel(cranium.TITLE))
+
+    def test_media_keys_after_a_full_line_and_after_enter(self):
+        media = [0xE0, 0x30, 0xE0, 0xB0, 0xE0, 0x20, 0xE0, 0xA0, 0xE0, 0x2E, 0xE0, 0xAE]
+        codes = cranium.scancodes(LONG[:80]) + media + cranium.scancodes("\b\n") + media + cranium.scancodes("k\x1b")
+        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes)), line="k", panel=NOT_A_COMMAND)
+
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_in_qemu(self):
+        img = build.build_image(PROG.code(), "cranium", outdir=TMP)
+        q = qemu.boot(img, keys=["v", "volumeup", "audiomute", "volumedown", "audionext", "up", "kp_divide",
+                                 "kp_enter", "a", "esc"])
+        self.assertTrue(q.halted)
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(line="a", panel=panel(cranium.TITLE)))
+        self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
+
+
+class OddSequences(ScreenCase):
+    """Sequences the other tests do not try (checked by hand on 16 Dec, then kept)."""
+
+    def test_releases_without_presses_and_held_keys(self):
+        # releases of letters never pressed, then a held key (presses with no release) and Enter held
+        codes = [0x9E, 0xB0, 0x9C, 0x8E, 0x81] + [0x2F] * 5 + [0xAF] + [0x1C] + cranium.scancodes("ab\x1b")
+        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes)), line="ab", panel=panel(cranium.TITLE))
+        # Enter held: the first runs the line, the repeats run empty lines, which empty the panel
+        codes = [0x2F] * 5 + [0x1C] * 3 + [0x9C] + cranium.scancodes("ab\x1b")
+        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes)), line="ab")
+
+    def test_unknown_bytes(self):
+        # keypad, F keys, Ctrl, Alt, Caps Lock, the 0xE1 of Pause, the keyboard's 0x00, 0xFA, 0xFE, 0xFF
+        codes = [0x47, 0x4C, 0x3B, 0x58, 0x1D, 0x38, 0x3A, 0xE1, 0x1D, 0x45, 0xE1, 0x9D, 0xC5, 0x00, 0xFA, 0xFE, 0xFF]
+        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes + cranium.scancodes("ok\x1b"))), line="ok")
+
+    def test_repeated_enter_and_typing_after_clear(self):
+        self.assertScreen(typing("ver\n\n\n\nclear\nab\bc\x1b"), line="ac")
+        self.assertScreen(typing("help\nclear\n\nver\n\x1b", idle=1), panel=panel(cranium.TITLE))
+
+    def test_commands_with_trailing_text(self):
+        for text, reply in [("ver 2", cranium.TITLE), ("help me", cranium.HELP), ("clear all", ""),
+                            ("halted", "halted"), ("x help", "?")]:
+            with self.subTest(line=text):
+                r = typing(text + "\n\x1b")
+                self.assertScreen(r, panel=panel(reply) if reply else ())
+        self.assertScreen(clock_typing("timex\nmemory\n\x1b", [1, 2, 3, 4, 5]), clock="01:02:03", mem="0405")
+
+    def test_time_shows_any_byte_as_two_nibbles(self):
+        # the clock chip's bytes are BCD in 24-hour mode under QEMU. Anything else (binary mode,
+        # 12-hour mode's PM bit) shows each nibble as '0' + nibble: 0x92 is "92", 0x3C is "3<"
+        for b in range(256):
+            r = clock_typing("time\n\x1b", [b, b, b], mem=None)
+            got = bytes(r["peek"][0][23 * 160 + 2 * cranium.CLOCK:23 * 160 + 2 * cranium.CLOCK + 16:2]).decode("latin-1")
+            d = chr(48 + b // 16) + chr(48 + b % 16)
+            self.assertEqual(got, f"{d}:{d}:{d}")
+            self.assertEqual(bytes(r["peek"][1]), expected_home())
+
+
+class Model(ScreenCase):
+    """Random key sequences in the simulator against a model of what the shell should show,
+    written from the keyboard's side (ISSUES 23). Seeded, so a failure names its sequence."""
+
+    @staticmethod
+    def expect(codes, regs):
+        letters = {v: k for k, v in cranium.SCANCODES.items()}
+        line, reply, clock, mem, status, regs, ext = "", None, "", "", 0, list(regs), False
+        for b in codes:
+            if ext:                                 # the byte after 0xE0: keypad Enter, or nothing
+                ext = False
+                if b != cranium.ENTER:
+                    continue
+            if b == cranium.EXTENDED:
+                ext = True
+            elif b in letters:
+                line += letters[b] if len(line) < cranium.LINE_MAX else ""
+            elif b == cranium.BACKSPACE:
+                line = line[:-1]
+            elif b == cranium.ESC:
+                break
+            elif b == cranium.ENTER:
+                first, reply = line[:2], None
+                if first[:1] == "t":
+                    clock = "{:02x}:{:02x}:{:02x}".format(*regs[:3])
+                    regs = regs[3:]
+                elif first[:1] == "m":
+                    mem = "{:02X}{:02X}".format(*regs[:2])
+                    regs = regs[2:]
+                elif first[:1] == "r":
+                    status = 0xFE
+                elif first in ("he", "ha"):
+                    reply = cranium.HELP if first == "he" else "halted"
+                elif first[:1] == "v":
+                    reply = cranium.TITLE
+                elif first and first[:1] != "c":
+                    reply = "?"
+                line = ""
+                if status or reply == "halted":
+                    break
+        return dict(line=line, panel=panel(reply) if reply else (), status=status, clock=clock, mem=mem)
+
+    def test_random_sequences(self):
+        import random
+        letters, words = list(cranium.SCANCODES.values()), ["help", "ver", "time", "mem", "clear", "ha", "xyz", "c"]
+        for seed in range(150):
+            rng = random.Random(seed)
+            codes = []
+            for _ in range(rng.randint(1, 40)):
+                r = rng.random()
+                if r < 0.03:
+                    codes += cranium.scancodes("".join(rng.choice("abcxyz ") for _ in range(rng.randint(70, 80))))
+                    continue
+                if r < 0.1:
+                    codes += cranium.scancodes(rng.choice(words) + "\n")
+                    continue
+                sc = (rng.choice(letters) if r < 0.5 else cranium.BACKSPACE if r < 0.6 else cranium.ENTER if r < 0.7
+                      else rng.randrange(0x80, 0x100) if r < 0.8 else rng.randrange(256))
+                if r >= 0.9:
+                    codes.append(cranium.EXTENDED)
+                if sc != cranium.ESC:
+                    codes += [sc, sc | 0x80] if rng.random() < 0.8 else [sc]
+            if codes[-1] == cranium.EXTENDED:
+                codes.append(0x48)
+            codes.append(cranium.ESC)
+            regs = [int(f"{rng.randrange(n):02d}", 16) for _ in range(10) for n in (24, 60, 60)]
+            inputs = cranium.key_inputs(codes, idle=rng.randint(0, 2))
+            inputs[0x71] = bytes(regs)
+            with self.subTest(seed=seed, codes=bytes(codes).hex(" ")):
+                self.assertScreen(run(PROG, inputs=inputs, mem=None if seed % 2 else START_MEM),
+                                  **self.expect(codes, regs))
+
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_keys_typed_while_a_command_runs(self):
+        # keys pressed with no gap, while mem and time are still at work: the controller holds them
+        img = build.build_image(PROG.code(), "cranium", outdir=TMP)
+        text = "mem\nhelp\ntime\nverify\nabcdefghij\b\bxy\x1b"
+        q = qemu.boot(img, keys=cranium.qemu_keys(text), key_gap=0.0, hold_ms=5)
+        self.assertTrue(q.halted)
+        self.assertEqual(q.keys_sent, len(text))
+        self.assertEqual(q.screen_text()[24][:13], "> abcdefghxy_")
+        self.assertEqual(q.screen_text()[22], cranium.TITLE)
+        self.assertEqual(q.screen_text()[23][cranium.MEM:cranium.MEM + 4], "3C00")
+
+
 class Tools(unittest.TestCase):
     def test_build_runs_the_programs_own_inputs(self):
         import json
