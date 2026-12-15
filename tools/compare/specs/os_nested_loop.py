@@ -4,7 +4,10 @@ and Esc leave, with the command code in the outer loop, run once per Enter.
 
     python3 tools/compare tools/compare/specs/os_nested_loop.py
 
-Original: the commit before the change (2fe61bb, the media-key fix). Cases: os_cases.py.
+Original: the commit before the change (2fe61bb, the media-key fix). Candidate: the change's
+commit (5752df3). Cases: os_cases.py. Result (16 Dec, at 5752df3): Mixed, 15.9% cheaper summed
+over 23 scripts, cheaper on 22, dearer on 1 (boot then Esc, +306 x86); a letter 271,662 ->
+92,944 x86.
 """
 import os
 import sys
@@ -28,4 +31,6 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    # pinned to the change itself (5752df3), so later changes to os/cranium.py do not alter
+    # what this spec compares
+    return compare.at_commit("5752df3", "os/cranium.py")
