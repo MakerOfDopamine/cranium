@@ -305,14 +305,15 @@ def build(probe=None):
 
     def typed(ch):
         def case():
-            p.add(cur, ord(ch) - CURSOR)            # the '_' becomes the letter
-            p.add(cur + 7, 1)
+            p.add(cur, ord(ch) - CURSOR)            # the '_' becomes the letter (c+7 is 1 already)
         return case
 
-    def at_home(cell):
+    def at_home(cell, marked=True):
         """A case that leaves the key loop (Enter, Esc): scan home, end the inner loop and
-        change a home cell (`entered` +1, `alive` -1), scan back."""
+        change a home cell (`entered` +1, `alive` -1), scan back. marked: c+7 is still 1."""
         def case():
+            if marked:
+                not_a_letter()
             to_home()
             p.add(typing, -1)
             p.add(cell, 1 if cell != alive else -1)
@@ -328,7 +329,14 @@ def build(probe=None):
             p.assume(cur + 3, 1)                    # the switch's flag, inside a case
         return case
 
+    def not_a_letter():
+        """c+7 is set to 1 before the switch ("a letter was typed"): every case that is not a
+        letter, and the default, takes it off again first."""
+        p.assume(cur + 7, 1)
+        p.add(cur + 7, -1)
+
     def backspace():
+        not_a_letter()
         with p.when(cur - 2):                       # a character (column 1's zero: empty line)
             p.add(cur, BLANK - CURSOR)              # the cursor's cell is an empty one again
             p.add(cur + 7, 1)
@@ -344,10 +352,9 @@ def build(probe=None):
         except keypad Enter (0x1C), which is Enter."""
         p.assume(cur + 2, BLANK)                    # as found_cursor(): no other case has run
         p.assume(cur + 5, 0)
-        p.assume(cur + 7, 0)
+        p.assume(cur + 7, 1)                        # set before the switch: the wait's flag here
         p.assume(cur + 3, 1)                        # the switch's flag, inside a case
         p.add(cur + 3, -1)                          # the switch's flag: the port's high byte for now
-        p.add(cur + 7, 1)
         with p.loop(cur + 7):
             p.add(cur + 2, 0x64 - BLANK)
             p.inp(Station(cur + 1, 0x64, "key status"))
@@ -363,7 +370,7 @@ def build(probe=None):
             p.add(cur + 7, -1)
         with p.when(cur + 7):
             p.add(cur + 7, -1)                      # zero again, as at_home() expects
-            at_home(entered)()
+            at_home(entered, marked=False)()
 
     @p.routine
     def key():
@@ -376,9 +383,10 @@ def build(probe=None):
         # 0x20 is added first so that 0xE0 is counted down as 0, the first case, rather than
         # past every case; key releases (0x80 to 0xDF) become 0xA0 to 0xFF, past them all
         p.add(cur + 1, KEY_OFFSET)
+        p.add(cur + 7, 1)                           # "a letter was typed", unless a case says not
         # the flag is c+3, two cells from the key, so each level of the switch moves little
-        p.switch(cur + 1, cur + 3, {(sc + KEY_OFFSET) & 0xFF: f for sc, f in cases.items()})
-        # key releases and other keys: nothing
+        p.switch(cur + 1, cur + 3, {(sc + KEY_OFFSET) & 0xFF: f for sc, f in cases.items()},
+                 default=not_a_letter)              # key releases and other keys: nothing else
         p.add(cur + 1, 0x07)                        # the cursor's colour again ...
         with p.when(cur + 5):                       # ... unless Backspace moved the cursor back:
             p.add(cur + 1, -0x07)                   # then this cell is the station's high byte

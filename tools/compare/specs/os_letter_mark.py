@@ -1,0 +1,32 @@
+"""os/cranium.py, whole program: who marks "a letter was typed" (c+7, read by advance() after
+the key switch). Original: each of the 37 letter cases adds 1 to c+7. Candidate: c+7 is set to
+1 once before the switch, and the few other paths (Esc, Enter, Backspace, 0xE0, and the default
+for key releases and unknown keys) take it off again: less code in the loop every key byte runs.
+
+    python3 tools/compare tools/compare/specs/os_letter_mark.py
+
+Original: the commit before the change (7d8079f). Cases: os_cases.py.
+"""
+import os
+import sys
+
+import compare
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os_cases  # noqa: E402
+
+BASE_COMMIT = "7d8079f"
+NAME = "os_letter_mark"
+WHAT = ("os/cranium.py booted in the simulator (its own start memory) and typed at: both may "
+        "assume only what the boot leaves; the screen, home and port output must end the same")
+OBSERVE = os_cases.OBSERVE
+CASES = os_cases.CASES
+MAX_X86 = 100_000_000
+
+
+def original():
+    return compare.at_commit(BASE_COMMIT, "os/cranium.py")
+
+
+def candidate():
+    return compare.load_program("os/cranium.py")
