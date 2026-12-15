@@ -21,6 +21,15 @@ WINNERS = [
     (lambda: tasks.when(2), "[\x01[+]]"),
     (tasks.copy, "[+>>+<<]>>[+<<+>+>]"),
     (constants.carry_task, "++[-<<<<----->>>+++++>]"),
+    # the test() shapes the search found (then on cell+1, as main's kit has it)
+    (lambda: tasks.test_both(2), "[>\x01>+<]>-[+\x02>]"),
+    (lambda: tasks.test_else(2), "[>>+<]>-[+\x02>]"),
+    (lambda: tasks.test_then(2), "[>\x01>+<]>-[+>]"),
+    (lambda: tasks.dec_test(2), "-[>>+<]>-[+\x02>]"),
+    (lambda: tasks.dec_test(140), "-[>>+<]>-[+\x02>]"),
+    (tasks.monus, "[->[->>+<]>-[+>>+<]<<<]"),
+    (lambda: Task("add140", "add 140", W=3, allowed=[1], h0=1, hend=1, cases=[{1: v} for v in range(256)],
+                  expect=lambda c: {1: c[1] + 140}, ref="+" * 140), "-" * 116),
 ]
 
 
@@ -124,7 +133,7 @@ class EvaluatorAgreesWithSimulator(unittest.TestCase):
 
 class Contracts(unittest.TestCase):
     def test_kit_code_meets_its_own_contract(self):
-        for t in tasks.tasks() + [tasks.copy(), constants.carry_task()]:
+        for t in tasks.tasks() + [tasks.copy(), tasks.monus(), constants.carry_task()]:
             with self.subTest(t.name):
                 t.ref_costs()                 # raises if not
 
@@ -152,6 +161,15 @@ class Contracts(unittest.TestCase):
 
 
 class Search(unittest.TestCase):
+    def test_monus_family_has_the_kit_and_the_new_shape(self):
+        t = tasks.monus()
+        ref, _ = t.ref_costs()
+        t.set_cap(4 * max(ref) + 1000)
+        fam = {code: costs for code, costs, _, _ in tasks.monus_family(t)}
+        self.assertIn(t.ref, fam)
+        new = fam["[->[->>+<]>-[+>>+<]<<<]"]
+        self.assertTrue(all(x < r for x, r in zip(new, ref)))
+
     def test_finds_the_kit_and_the_known_alternatives(self):
         r = tasks.clear().search()
         self.assertEqual(r["never_dearer"][0][0]["code"], "[-]")

@@ -183,3 +183,53 @@ def copy_family(task):
             if ok:
                 out.append((code, costs, nb))
     return out
+
+
+# ---------------------------------------------------------------------------- monus
+
+def monus():
+    """kit.monus(a, b, over): a, b any; b+1, b+2 zero and end zero; over 0 here (monus only adds
+    to it). a ends 0, b ends max(b - a, 0), over gets max(a - b, 0). Layout a, b, b+1, b+2, over."""
+    A, B, OVER = 1, 2, 5
+    ref, end = kit_code(lambda p, c: p.monus(c(A), c(B), c(OVER)), A, [A, B, OVER])
+    return Task("monus", "kit.monus(a, b, over): a, b any; b+1, b+2 zero; over 0", W=7,
+                allowed=[A, B, B + 1, B + 2, OVER], h0=A, hend=end, cases=[{A: a, B: b} for a, b in PAIRS],
+                expect=lambda c: {A: 0, B: max(c[B] - c[A], 0), B + 1: 0, B + 2: 0, OVER: max(c[A] - c[B], 0)},
+                ref=ref, zero=[B + 1, B + 2, OVER])
+
+
+# Every correct shape the search found for test() with both bodies (all programs up to 14
+# symbols, a hole counting as one), then the hand-made one with the then-body on the tested cell.
+TEST_SHAPES = ["[>{1}>+<]>-[+{2}>]", "[>{1}>-<]>+[-{2}>]", ">+<[>-{1}]>[-{2}>]", ">-<[>+{1}]>[+{2}>]"]
+HAND_SHAPES = ["[{1}>>+<]>-[+{2}>]"]
+
+
+def _cancel(code):
+    """Drop adjacent '<>' and '><' (the kit never emits them: it moves the head directly)."""
+    while "<>" in code or "><" in code:
+        code = code.replace("<>", "").replace("><", "")
+    return code
+
+
+def monus_family(task, shapes=TEST_SHAPES + HAND_SHAPES):
+    """monus = [ - a; test(b, then: b -= 1, else: over += 1) ] with each test() shape. A body
+    goes from where its hole is to its cell and back. Returns [(code, costs, bytes, shape)]."""
+    A, B, OVER = 1, 2, 5
+    out = []
+    for shape in shapes:
+        # where each body starts, by test()'s contract: else on b+1; then on b+1, or on b for
+        # the hand-made shapes. The shape always ends on b+2.
+        then_at = B if shape in HAND_SHAPES else B + 1
+        code = ""
+        for ch in shape.replace("{1}", "\x01").replace("{2}", "\x02"):
+            if ch == "\x01":
+                code += _mv(then_at, B) + "-" + _mv(B, then_at)
+            elif ch == "\x02":
+                code += _mv(B + 1, OVER) + "+" + _mv(OVER, B + 1)
+            else:
+                code += ch
+        full = _cancel("[-" + _mv(A, B) + code + _mv(B + 2, A) + "]")
+        ok, costs, nb, why = task.evaluate(full)
+        if ok:
+            out.append((full, costs, nb, shape))
+    return out

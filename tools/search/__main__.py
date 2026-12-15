@@ -30,6 +30,7 @@ def jobs():
     """name -> function returning a result dict."""
     j = {t.name: (lambda t=t: t.search()) for t in tasks.tasks()}
     j["copy"] = lambda: family_result(tasks.copy(), tasks.copy_family(_capped(tasks.copy())))
+    j["monus"] = lambda: family_result(tasks.monus(), [f[:3] for f in tasks.monus_family(_capped(tasks.monus()))])
     j["carry"] = lambda: family_result(constants.carry_task(),
                                        constants.loop_family(_capped(constants.carry_task()), {1: -10, 4: 10}, [5, 6]))
     return j
@@ -82,7 +83,7 @@ def main():
                 print(table(r), "\n")
         return
     if args.list:
-        for t in tasks.tasks() + [tasks.copy(), constants.carry_task()]:
+        for t in tasks.tasks() + [tasks.copy(), tasks.monus(), constants.carry_task()]:
             print(f"{t.name:16} {t.what}\n{'':16} allowed cells {t.allowed}, zero on entry {list(t.zero)}, "
                   f"head {t.h0} -> {t.hend}, kit: {show(t.ref)}")
         return

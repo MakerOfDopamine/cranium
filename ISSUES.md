@@ -64,9 +64,9 @@ A move loop runs once per unit of the value, and each pass walks to the destinat
 
 The head starts at `0x17E00`, the screen is at `0xB8000`, and `0xA0000–0xB7FFF` reads `0xFF` and ignores writes, so a counter cannot be carried across. Solved with a stride walk to a landmark (`kit.stride_walk`, used by `os/hi.py`): steps of 512 until the cell holds `0x07`, the screen's first colour byte. It relies on what the BIOS leaves in memory (measured under QEMU's SeaBIOS and the viewer's own build): zero RAM, and no `0x07` on any tested cell before the screen. The simulator checks the landing on every run; another BIOS or machine would need re-measuring. A warm reset (QEMU's `system_reset`) was checked too: SeaBIOS hands over zeroed RAM again and programs run the same.
 
-### 3.2.1: A longer stride makes the walk 3.4% cheaper, but tests cells the 512-stride walk never tested [Open]
+### 3.2.1: A longer stride makes the walk 3.4% cheaper [Open]
 
-`tools/search` (`walk.candidates`) tried every stride from 256 to 2,399 and every number of plain `>` before it, followed on a QEMU memory dump. The cheapest that keeps "Hi" under the 2,400 bytes `tests/test_programs.py` allows is a stride of 2148 from `0x17E01`, landing on `0xB8589` (row 8's colour byte, 23 cells before "Hi"): 6,638,894 x86 against 6,870,094 ("Cheaper", 3.4%; spec `tools/search/specs/search_hi_walk.py` on branch `search/hi-walk`, commit 5c2cf17). It boots in QEMU. It tests one cell in the BIOS data at `0x9FC00–0x9FFFF` that the old walk did not; no cell there holds `0x07` under QEMU's SeaBIOS, but another BIOS could differ. Waiting for the user's decision.
+`tools/search` (`walk.candidates`) tried every stride from 256 to 2,399 and every number of plain `>` before it, followed on a QEMU memory dump. The cheapest that keeps "Hi" under the 2,400 bytes `tests/test_programs.py` allows is a stride of 2148 from `0x17E01`, landing on `0xB8589` (row 8's colour byte, 23 cells before "Hi"): 6,638,894 x86 against 6,870,094 ("Cheaper", 3.4%; spec `tools/search/specs/search_hi_walk.py` on branch `search/hi-walk`, commit 2d70d82), for 220 more bytes (2,387). It boots in QEMU. It tests no cell of the BIOS data at `0x9FC00–0x9FFFF` (the stride of 512 tests two), so it needs nothing beyond what this issue already records. Waiting for the user's decision.
 A walk cannot do much better: every `>` run inside a loop costs 5 to run and 5 to be scanned by the loop's `]`, so about 10 per cell is the floor (6.56 million for the whole distance); only `>` outside any loop costs 5, and those take a byte each of the 64 KiB program. With 63.6 KiB of program the best walk costs 6.26 million (worked out, not run).
 
 ## 3.3: The kit cannot yet express a loop that ends on a different cell than it began [Open]
@@ -139,9 +139,9 @@ A `tools/compare` spec cannot say that some inputs are more common than others. 
 
 `tools/search` (15 Dec) checks every program up to the kit's own length for clear, drain, `test` (all forms) and `when`, and families of longer ones for copy, constants and the walk, against contracts taken from the kit's code, on every input. Results and tables: `tools/search/README.md`. The kit's code is the cheapest for clear, drain, copy, `when` and constants outside loops; the gains found are below.
 
-## 16.1: `test()` has a shape that is never dearer, and lets its then-body start on the tested cell [Open]
+## 16.1: `test()` has a shape that is never dearer [Open]
 
-`[ then >>+< ] > - [ + else > ]` instead of `>+< [ > - then ] > [ - else > ]`: same bytes, 2 x86 cheaper when the cell is zero; with the then-body starting on the tested cell, `monus` is 6.8% cheaper and 2 bytes shorter ("Cheaper", never dearer, all 65,536 pairs). On the counter it saves 26 x86 of 289,947. Branch `search/test-shape` (commit 5836b8d), specs `tools/search/specs/search_{test_both,test_else,dec_test,monus,counter_test,hi_test}.py`. Waiting for the user's go-ahead.
+The search found `[ > then > + < ] > - [ + else > ]` instead of `>+< [ > - then ] > [ - else > ]`: same bytes, 2 x86 cheaper when the cell is zero, never dearer; 26 x86 of the counter's 289,947. Separately, by hand: starting the then-body on the tested cell instead of cell+1 drops moves that cancel, which makes `monus` 6.8% cheaper and 2 bytes shorter (never dearer, all 65,536 pairs; the search's monus family reaches the same code by removing those moves). That is a change to `test()`'s contract that a `raw()` then-body could notice. Branch `search/test-shape`, two commits, specs `tools/search/specs/search_{test_both,test_else,dec_test,monus,counter_test,hi_test}.py`. Waiting for the user's go-ahead.
 
 ## 16.2: The counter's carry is cheaper as a loop on the test's flag [Open]
 

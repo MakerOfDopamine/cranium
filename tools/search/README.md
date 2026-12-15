@@ -28,7 +28,7 @@ Each task has two rankings: the best **never dearer** than the kit on any input 
 
 **Contracts** come from the kit's code (`tasks.py` builds each reference with the kit itself). A task says which cells the code may test or change, which are zero on entry, what every cell holds at the end and where the head ends. A candidate that touches any other cell is rejected, so nothing can rely on a zero cell the kit's version does not need. `test()`'s and `when()`'s bodies are **holes**. A hole has the length of a real body (skipping it costs the scan), it is promised what the kit promises a body, and it may change what a body may change. The code after a hole may not test or change those cells.
 
-**What is enumerated** is every program over `><+-[]` (and the holes) up to a length, at least the kit's own length, skipping only programs with an adjacent `+-`, `-+`, `<>`, `><`, `[]` or `][`, with more than three nested brackets, or with a run longer than the task allows. Some jobs are too long to enumerate: copy (19 bytes), the counter's carry (28), constants (up to 128), and the walk (2,000+). For those the tool checks a **family** instead: every arrangement of drain loops for copy; every multiply loop for constants; every stride and starting offset for the walk. A family result says nothing about code outside the family.
+**What is enumerated** is every program over `><+-[]` (and the holes) up to a length, at least the kit's own length (lengths count a hole as one symbol, so the kit's `test` with both bodies is 14 symbols and, with 2-byte bodies, 16 bytes), skipping only programs with an adjacent `+-`, `-+`, `<>`, `><`, `[]` or `][`, with brackets nested more than two deep, or with a run longer than the task allows. Some jobs are too long to enumerate: copy (19 bytes), monus (25), the counter's carry (28), constants (up to 128), and the walk (2,000+). For those the tool checks a **family** instead: every arrangement of drain loops for copy; every correct `test` shape the search found, with monus's bodies, for monus; every multiply loop for constants; every stride and starting offset for the walk. `switch` is not searched: the kit's two-case switch is already 32 symbols, far beyond what can be enumerated, and it is built from `when` and constants, which were searched. A family result says nothing about code outside the family.
 
 ## Results
 
@@ -43,19 +43,22 @@ Run on 15 Dec at commit df4724c (main). The full tables are at the end; this is 
 | drain, distance ±1, +2 | `[->+<]` | nothing cheaper (20,916 programs up to 10 bytes) | 9,927.2 | 6 | none |
 | copy | `[->+>+<<]>>[-<<+>>]` | never dearer: nothing cheaper (128 correct drain-loop copies). In total: `[+>>+<<]>>[+<<+>+>]` | 27,234.7 → 26,724.7 | 19 → 19 | Mixed (`search_copy_up.py`) |
 | when | `[{body}[-]]` | never dearer: nothing cheaper. In total: `[{body}[+]]` | 5,380.0 → 5,125.0 | 7 → 7 | not run: the same trade as clear |
-| test, both bodies | `>+<[>-{then}]>[-{else}>]` | `[>{then}>+<]>-[+{else}>]`, never dearer (5.2 billion programs up to 14 bytes) | 112.0 → 111.99 (2 less when the cell is 0) | 16 → 16 | see the branch below |
-| test, else only (the counter) | `>+<[>-]>[-{else}>]` | `[>>+<]>-[+{else}>]` (7.1 billion programs up to 15 bytes) | as above | 14 → 14 | Cheaper, on 1 case of 256 (below) |
+| test, both bodies | `>+<[>-{then}]>[-{else}>]` | `[>{then}>+<]>-[+{else}>]`, never dearer (5.2 billion programs up to 14 symbols; 4 correct) | 112.0 → 111.99 (2 less when the cell is 0) | 16 → 16 | see the branch below |
+| test, else only (the counter) | `>+<[>-]>[-{else}>]` | `[>>+<]>-[+{else}>]` (7.1 billion programs up to 15 symbols) | as above | 14 → 14 | Cheaper, on 1 case of 256 (below) |
 | test, then only | `>+<[>-{then}]>[->]` | `[>{then}>+<]>-[+>]` | as above | 14 → 14 | |
-| decrement and test (the counter's bump) | `->+<[>-]>[-{else}>]` | `-[>>+<]>-[+{else}>]` (1.5 billion up to 14 bytes); the same with a 140-byte body | 123.0 → 122.99 | 15 → 15 | Cheaper, on 1 case of 256 (below) |
-| the counter's carry (L=100) | `<<<<---------->>>++++++++++>` | `++[-<<<<----->>>+++++>]` (multiply loop on the test's zero flag) | 248 → 485 | 28 → 23 | Dearer as a snippet (`search_carry.py`); cheaper in the whole counter (below) |
-| monus | `[->>+<[>-<->]>[->>+<]<<<]` | not searched directly; built from test() | | | (below) |
-| switch | built from `when` and constants | not searched directly | | | |
+| decrement and test (the counter's bump) | `->+<[>-]>[-{else}>]` | `-[>>+<]>-[+{else}>]` (1.5 billion up to 14 symbols); the same with a 140-byte body | 123.0 → 122.99 | 15 → 15 | Cheaper, on 1 case of 256 (below) |
+| the counter's carry (L=100) | `<<<<---------->>>++++++++++>` | `++[-<<<<----->>>+++++>]` (multiply loop on the test's flag: it needs a zero cell the kit's runs do not, so it is like-for-like only where one is guaranteed, as in `test()`'s else-body) | 248 → 485 | 28 → 23 | Dearer as a snippet (`search_carry.py`); cheaper in the whole counter (below) |
+| monus | `[->>+<[>-<->]>[->>+<]<<<]` | family (each `test` shape found, with monus's bodies, redundant moves removed): `[->[->>+<]>-[+>>+<]<<<]`, cheaper on all 65,536 pairs | 41,106.7 → 38,311.6 | 25 → 23 | Cheaper (below) |
+| switch | built from `when` and constants | not searched (too long to enumerate; see above) | | | |
 
 ### Changes made on branches, waiting for a decision
 
-None of these is on main. Each branch is one commit on top of main, and its specs name the main commit before it as the original.
+None of these is on main. Each branch is on top of main, and its specs name the main commit before the change as the original. The spec files named in this section exist only on their branches.
 
-**1. `kit.test()`: the shape found, with the then-body starting on the tested cell** (branch `search/test-shape`, commit 5836b8d, original b3069ad). The search found the shape with the then-body on cell+1, as the kit's docstring promised. The kit emits every move itself, so starting the then-body on the tested cell is free, and it removes a `><` that monus paid for on every pass. This changes the kit's output for a primitive.
+**1. `kit.test()`** (branch `search/test-shape`). Two commits, kept apart because only the first is what the search found:
+
+- *a. The shape the search found*, with the then-body on cell+1 as before. Same bytes, 2 x86 cheaper when the tested cell is zero, never dearer. On its own it gives the 2-x86 results below; monus barely changes, because the kit still emits the `>` to cell+1 and monus's then-body moves straight back.
+- *b. A change made by hand*: the then-body starts on the tested cell. The kit emits every move itself, so for bodies made of kit operations this only drops moves that cancel (monus's `><`); the monus family above finds the same 23-byte monus by removing those moves. It is a contract change: a then-body written with `raw()` that assumes the head on cell+1 would break. No program has such a body.
 
 | Spec | Verdict (quoted) |
 |---|---|
@@ -73,13 +76,13 @@ None of these is on main. Each branch is one commit on top of main, and its spec
 | `search_counter_carry.py` | The candidate is cheaper: 2.6% fewer x86 instructions, and never dearer. (289,947 → 282,346; 642 → 631 bytes) |
 | `search_counter_carry_255.py` | The candidate is cheaper: 2.7% fewer x86 instructions, and never dearer. (611,776 → 595,409; 255 lines) |
 
-**3. The walk to the screen** (branch `search/hi-walk`, commit 5c2cf17, original df4724c). This is a change to `os/hi.py`: a stride of 2148 from `0x17E01`, landing on `0xB8589` (row 8, column 68's colour byte), 23 cells before "Hi".
+**3. The walk to the screen** (branch `search/hi-walk`, commit 2d70d82, original df4724c). This is a change to `os/hi.py`: a stride of 2148 from `0x17E01`, landing on `0xB8589` (row 8, column 68's colour byte), 23 cells before "Hi".
 
 | Spec | Verdict (quoted) |
 |---|---|
 | `search_hi_walk.py` | The candidate is cheaper: 3.4% fewer x86 instructions, and never dearer. (6,870,094 → 6,638,894; 2,167 → 2,387 bytes) |
 
-Also checked: `tests/test_programs.py` on the branch boots it in QEMU and runs it in the simulator from QEMU's own memory, and both pass. `tools/qemu.py build/search_hi_walk.img` shows "Hi" on row 9. The walk tests one cell in the BIOS data at `0x9FC00–0x9FFFF` that the stride of 512 never tested. Under QEMU's SeaBIOS no cell there holds `0x07` (`build/search_start.mem`); another BIOS would need measuring again (ISSUES 3.2.1).
+Also checked: `tests/test_programs.py` on the branch boots it in QEMU and runs it in the simulator from QEMU's own memory, and both pass. `tools/qemu.py build/search_hi_walk.img` shows "Hi" on row 9. It is the same walk as before with other numbers, and its 3.4% costs 220 bytes, which takes "Hi" to 2,387 of the 2,400 the test allows. It tests no cell in the BIOS data at `0x9FC00–0x9FFFF` (it steps from `0x9FB2D` to `0xA0391`; the stride of 512 tests two cells there), so it relies only on zero RAM, the gap reading `0xFF` and colour bytes holding `0x07`, which ISSUES 3.2 records.
 
 ### Whole-program effect
 
