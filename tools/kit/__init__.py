@@ -339,7 +339,7 @@ class Program:
 
     def clear(self, cell):
         """Make the cell zero. Known value: reached with '+'/'-' (nothing if already zero).
-        Unknown: [-], which costs 39 per unit of the value."""
+        Unknown: [-], which costs 42 per unit of the value."""
         k = self.value(cell)
         if k is not None:
             self.add(cell, -k)
@@ -416,7 +416,7 @@ class Program:
     @contextmanager
     def loop(self, cell):
         """with p.loop(cell): ...   emits [ body ] on the cell. The kit returns the head to the
-        cell at the end of the body. Each pass costs 28 plus 5 per byte of the body (the
+        cell at the end of the body. Each pass costs 26 plus 5 per byte of the body (the
         backward bracket scan), on top of the body itself."""
         if self.value(cell) == 0:
             raise KitError(f"loop on {cell}, which is known to be zero: the body would never run")
@@ -456,8 +456,8 @@ class Program:
 
     def test(self, cell, then=None, orelse=None):
         """Run then() if the cell is not zero, orelse() if it is, without changing the cell.
-        Cost is the same small constant whatever the cell holds (about 70), which a copy-based
-        test cannot do. Price: the two cells right of it (cell+1, cell+2) must be zero, and both
+        Cost is about 100 whatever the cell holds; a test that copies the cell costs about 100
+        per unit of its value. Price: the two cells right of it (cell+1, cell+2) must be zero, and both
         bodies must leave them zero. The bodies start and must end with the head at cell+1; the
         kit moves it back there."""
         flag, spare = cell + 1, cell + 2
@@ -501,12 +501,8 @@ class Program:
         self._require(flag, 0, "at the end of test()'s else-body")
         self._require(spare, 0, "at the end of test()'s else-body")
         self._flush()
-        self._goto(flag)
-        self._emit(">")
-        self._dynamic += 1
-        self._emit("]")
-        self._dynamic -= 1
-        self._head = spare                  # both paths end here
+        self._goto(spare)
+        self._emit("]")                     # both paths end here, on spare
         self._join(after_then, self._snapshot())
 
     def switch(self, cell, flag, cases, default=None):
@@ -542,8 +538,7 @@ class Program:
     def drain(self, src, into):
         """Empty src into other cells: each gets src times its factor added. into is a cell, or
         a list of cells or (cell, factor) pairs. This is the cheapest way to move a value, and
-        it costs (per unit of the value) about 48 plus 24 per cell of distance there and back:
-        do not move values far."""
+        it costs, per unit of the value, 56 plus 22 per cell of distance: do not move values far."""
         if isinstance(into, Cell):
             into = [into]
         pairs = [(d, 1) if isinstance(d, Cell) else d for d in into]
@@ -572,7 +567,7 @@ class Program:
         """Subtract a from b without going below zero; what could not be subtracted is added to
         over. a ends zero. So afterwards: over != 0 exactly when a was greater than b, and
         b != 0 exactly when b was greater. Needs b+1 and b+2 zero (see test()).
-        Cost: about 150 per unit of a."""
+        Cost: about 340 per unit of a, so compare small numbers, or avoid comparing (switch)."""
         if self.known(b) is not None:
             self.forget(b)                  # the loop changes b; its code must not assume a value
         with self.loop(a):
@@ -586,8 +581,8 @@ class Program:
         holding `until`; the kit then takes the head to be at `lands_at`. The cell under the
         head now is tested first. Every tested cell is left as it was, and cells that ignore
         writes (the gap below the screen) are fine. This is how the head crosses distances too
-        long to spell out: cost per stride is about 5 per cell crossed twice over (once walking,
-        once for the bracket scan), so use the longest stride the landmark allows."""
+        long to spell out. Cost: about 10 per cell crossed (5 to step over it, 5 for the bracket
+        scan over that '>'), plus about 30 per unit of `until` per stride, so use a long stride."""
         self._flush()
         if self._head.anchor == ABS and lands_at.anchor == ABS:
             d = lands_at.addr - self._head.addr
@@ -614,7 +609,7 @@ class Program:
     def scan(self, stride, lands_at):
         """Move the head in steps of `stride` while the cell under it is not zero: [>] with a
         longer step. The kit then takes the head to be at `lands_at`, which is known to be zero.
-        Cost per step: about 28 plus 10 per cell of stride."""
+        Cost per step: 26 plus 10 per cell of stride."""
         self._flush()
         self._dynamic += 1
         self._emit("[")

@@ -2,6 +2,7 @@
 
 The BIOS only loads and jumps to x86 machine code, so "native brainfuck" needs an x86 brainfuck interpreter.
 Decided: the interpreter is the only acceptable x86, and it goes in the boot sector. The boot sector has 510 usable bytes; the interpreter is about 60–100 bytes and the BIOS disk load about 20 more, so it fits.
+Built: `boot/boot.asm`. Loader and interpreter take 230 of the 510 bytes. Still open below: 1.1.2, 1.1.3 and 1.2.1.
 
 ## 1.1: Plain brainfuck has no way to reach hardware [Resolved]
 
@@ -12,6 +13,15 @@ Decided: the tape is physical memory, which handles memory-mapped I/O. `.`/`,` b
 
 If interrupts stay on, the BIOS IRQ1 handler consumes bytes from port `0x60` before brainfuck can read them. Decided: the boot sector runs `cli` after loading the program, and brainfuck polls the hardware. No timer interrupts, so no preemptive multitasking.
 
+### 1.1.2: Reading the disk through `,` gets only every other byte [Open]
+
+`,` reads 8 bits, but the IDE disk's data port (`0x1F0`) hands out 16 bits at a time. Measured in QEMU with a brainfuck probe (read sector 0, send the bytes to the debug port): each `,` returns the low byte of the next 16-bit word and the high byte is lost. Sector 0 starts `EA 05 7C 00 00 31 C0 8E`; the probe read `EA 7C 00 C0`.
+So brainfuck can load from disk as `DESIGN.md` plans, but only data stored one useful byte per two disk bytes. Writing through `.` is untested and probably has the mirror problem. Other choices: a device with a byte-wide data port (floppy controller, serial port), or a word-wide `,`/`.` in the interpreter. Not needed until Cranium loads something from disk.
+
+### 1.1.3: `.` and `,` read the port number wrongly at a 64 KiB boundary [Open]
+
+Low priority. The boot sector reads the port number as one 16-bit word at head+1. If the head is at offset `0xFFFE` or `0xFFFF` of a 64 KiB block, that word wraps inside the block instead of continuing into the next. Fixing it costs boot-sector bytes and a little speed on every `.`/`,`. For now the kit refuses to place a port station there (`Program.station`).
+
 ## 1.2: "Memory as tape" needs a concrete definition [Resolved]
 
 Decided: the program is stored on the tape; real mode (16-bit); 8-bit wrapping cells; tape = the 1 MB real-mode address space. The program loads at `0x7E00`, right after the boot sector, and the head starts just past the program's end. See `DESIGN.md`.
@@ -20,6 +30,8 @@ Decided: the program is stored on the tape; real mode (16-bit); 8-bit wrapping c
 
 Code can modify itself, so `[`/`]` cannot be pre-matched; every jump scans for its partner. This is slow, but it is also the smallest interpreter.
 Deferred: keep the runtime scan and measure. If performance is untenable, change the design.
+Measured (15 Dec, `tools/build.py --report`): a `]` that jumps back costs 26 x86 instructions plus 5 per byte of loop body; a plain `+` costs 9. Bracket scanning is 49% of all instructions executed by "Hi" (`os/hi.py`) and 75% of `examples/counter.py`, a small program with a 210-byte main loop. So scanning is already the largest single cost, and it grows with program size: an OS main loop of 20 KiB would cost about 100,000 instructions per pass before doing anything.
+Not untenable yet ("Hi" boots in well under a second), but this is the number to watch. The boot sector has 280 bytes free, so a faster scheme that still copes with code changing itself may fit; that is a design change for the user to decide.
 
 ### 1.2.2: The head can overwrite the IVT, BIOS data and the interpreter itself [Resolved]
 
@@ -42,6 +54,19 @@ Needs `qemu-system-x86` and `nasm`. Installing requires sudo, so the user must r
 
 There is no "go to the address stored in this cell". Following a pointer means a loop that walks the head there cell by cell, so every OS data structure (process tables, file system, buffers) pays this cost. This is probably the hardest part of the whole OS design.
 Policy: look for a pure-brainfuck approach first; if none is workable, loosen the constraints.
+Approach taken (15 Dec): don't emulate pointers at all. Code is written around brainfuck's real costs with the kit (`tools/kit/`; `DESIGN.md`, "Writing brainfuck for Cranium"): data is laid out next to where it is used, structures are walked with a cursor, and values are created in place instead of being carried. Proven so far only on "Hi" and two small examples.
+
+## 3.1: Moving a value costs value × distance [Open]
+
+A move loop runs once per unit of the value, and each pass walks to the destination and back: 56 + 22 per cell of distance, per unit (measured). Moving one typical character 10 cells costs about 27,000 x86 instructions; 1,000 cells, about 2 million. There is no cheap way to carry data across the tape, so every design has to put the source of a value next to its use (for example, read a port directly into the cell that needs the byte). This will shape the keyboard, screen and file code.
+
+## 3.2: The head must cross 650,000 cells, some of them not RAM, to reach the screen [Resolved]
+
+The head starts at `0x17E00`, the screen is at `0xB8000`, and `0xA0000–0xB7FFF` reads `0xFF` and ignores writes, so a counter cannot be carried across. Solved with a stride walk to a landmark (`kit.stride_walk`, used by `os/hi.py`): steps of 512 until the cell holds `0x07`, the screen's first colour byte. It relies on what the BIOS leaves in memory (measured under QEMU's SeaBIOS and the viewer's own build): zero RAM, and no `0x07` on any tested cell before the screen. The simulator checks the landing on every run; another BIOS or machine would need re-measuring. A warm reset (QEMU's `system_reset`) was checked too: SeaBIOS hands over zeroed RAM again and programs run the same.
+
+## 3.3: The kit cannot yet express a loop that ends on a different cell than it began [Open]
+
+Walking along an array (each pass one record further) is the brainfuck way to visit data, but the kit's `loop` always returns the head to where it started, and its known-value tracking assumes fixed cells. For now such code needs `Program.raw`, which the kit does not check. Needed before real OS data structures.
 
 # 4: The assembly viewer has no access control [Open]
 
@@ -51,13 +76,15 @@ Low priority. The live viewer (`tools/viewer/`) serves its web page to the whole
 
 Low priority. x86 can't be decoded backwards, and the viewer can't tell code from data on its own, so it decodes bytes in order from a known start. In the BIOS this is now mostly solved: the symbol files mark data (tables, strings, the option ROM header), and unnamed memory is shown as bytes. In the user's own boot sector or program, only zero padding, the `55 AA` boot signature and zero-terminated text are recognised; other data mixed into code still shows up as nonsense instructions. A fix would follow jumps from the entry point to find the code (recursive descent), or read data markers from the map file.
 
-# 6: Cranium's build should write a symbol map for the assembly viewer [Open]
+# 6: Cranium's build should write a symbol map for the assembly viewer [Resolved]
 
 The viewer shows labels (`call print` instead of `call 0x4f`) only if a nasm map file sits next to the disk image: `disk.img` → `disk.map`. When the build tool is written, it should assemble the boot sector with a pre-included `[map all <image>.map]`, as `tools/viewer/run.sh` does for its test sector. The viewer assumes byte N of the image is at physical `0x7C00 + N`, which matches the load layout in `DESIGN.md`.
+Done: `tools/build.py` writes `build/<name>.map`; the viewer shows the boot sector's labels on the real image.
 
-## 6.1: Cranium's build should also write a brainfuck settings file for the viewer's brainfuck view [Open]
+## 6.1: Cranium's build should also write a brainfuck settings file for the viewer's brainfuck view [Resolved]
 
 The viewer's brainfuck view only appears for a disk image with a settings file next to it: `disk.img` → `disk.bf.json`. The file says which registers hold the brainfuck instruction pointer and the head (e.g. `DS:SI` and `ES:DI`) and names the interpreter's fetch point: a label in the map file where the instruction-pointer register points exactly at the next brainfuck instruction. `DESIGN.md` says both pointers are CPU registers but not which ones, so the real interpreter has to declare them this way, or the viewer has to learn them another way. The format is in `tools/viewer/bf.py`; the throwaway test interpreter's file is `tools/viewer/test/bf-boot.bf.json`.
+Done: `tools/build.py` writes `build/<name>.bf.json`. The real interpreter uses the same registers and label as the test one (`DS:SI`, `ES:DI`, `bf_fetch`), and the brainfuck view works on the real image.
 
 # 7: The assembly viewer's "Run to boot sector" can run forever in a rare case [Open]
 
@@ -74,3 +101,7 @@ Low priority. `tools/viewer/nohup.out` (committed before the brainfuck view) is 
 # 10: Brainfuck stepping in the viewer is slow over long stretches [Open]
 
 Low priority. To step brainfuck, the viewer stops the CPU at the interpreter's fetch point for every byte the interpreter reads (about 2,000 bytes a second), and checks each one. Stepping over a long comment, or running to a far instruction, can take seconds to minutes; it gives up after 200,000 bytes. Making it fast needs the check done inside QEMU (a conditional breakpoint) or help from the interpreter.
+
+# 11: The program on disk has no comments, and the viewer cannot show names for it yet [Open]
+
+A comment byte costs 19 x86 instructions every time the instruction pointer passes it (more than any `+ - < >`), so the build emits bare brainfuck. The names are in a side file next to the image, `build/<name>.lst.json`: which routine each program byte belongs to, where the head should be at each byte, and the cell values the code relies on. The viewer's brainfuck view does not read it, so there the program is an unlabelled stream of `+-<>[]`. Teaching the viewer to show routine names (and to flag a head that is not where the side file says) would make it far more useful for debugging.

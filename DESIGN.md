@@ -9,17 +9,70 @@ An OS written in native brainfuck. The only x86 is the BIOS (not ours) and a bra
 - **Tape = physical memory.** Each cell is one byte of RAM at its real address, with 8-bit wrapping. Memory-mapped hardware, such as the VGA text buffer at `0xB8000`, is written with ordinary `+`/`-`.
 - **One tape, two pointers:** there is a single tape (physical memory). The instruction pointer reads code from it; the head reads and writes data on it. Both are CPU registers in the interpreter, so there is no separate scratch tape. "Code" and "scratch" are just regions of the same memory, kept apart by convention.
 - **Program on tape:** the brainfuck program sits in memory and may modify itself. It is loaded at `0x7E00`, directly after the boot sector.
-- **Head start:** just past the end of the loaded program.
+- **Head start:** `0x17E00`, the first cell after the 64 KiB the boot sector loads. (Chosen when the boot sector was written; "just past the loaded program" could also have meant "after the program's first `0x00`". A fixed address is simpler in x86, keeps the head off the code, and lets the build know every address. See `OPEN-QUESTIONS.md`.)
 - **No memory protection:** the head can overwrite anything, including the IVT, BIOS data and the interpreter. This is intended.
 - **Interrupts off:** after loading, brainfuck polls hardware itself. There is no timer, so there is no preemptive multitasking.
 - **`.` and `,` are raw port I/O:** `.` writes the current cell to the 16-bit port number held in the next two cells to the right; `,` reads that port into the current cell. The port number is stored low byte first (x86 native order): for `0x3F8`, the cell right of the head holds `0xF8` and the next holds `0x03`.
 - **Segment crossing:** the interpreter moves the segment register when the head crosses a 64 KiB boundary.
 - **Halt:** a `0x00` byte under the instruction pointer stops the machine completely (`cli; hlt`). Every other non-brainfuck byte is skipped as a comment. The build tool rejects programs containing `0x00` and pads the end with zeros. A bracket scan that reaches `0x00` also halts, so a running-off-the-end or unmatched `[` stops cleanly.
-- **Bracket matching:** scanned at runtime, because code can change. Revisit if performance is untenable (ISSUES 1.2.1).
+- **Bracket matching:** scanned at runtime, because code can change. Revisit if performance is untenable (ISSUES 1.2.1, which has the first measurements).
 
 ## Pending
 
 - Nothing open.
+
+## Writing brainfuck for Cranium
+
+Cranium's brainfuck is not compiled from a C-like language. A compiler of that kind builds a normal computer on the tape (registers, a stack, pointers) and then pays brainfuck's prices for every step of it. Instead, the code is designed by hand around what this interpreter makes cheap and expensive, with a Python library, **the kit** (`tools/kit/`), that emits the brainfuck, checks it and measures it.
+
+### What things cost
+
+The unit is one x86 instruction executed by the boot sector. `tools/sim` counts them exactly; `tests/test_calibrate.py` checks its counts against QEMU.
+
+| Brainfuck | Cost | Why |
+|---|---|---|
+| `>` `<` `+` `-` | 5, 7, 9, 11 | fetch, then one compare per instruction tried, in that order |
+| `[` entered, `]` leaving | 13, 15 | |
+| `.` `,` | 19, 21 | |
+| any other byte (a comment) | 19 | it fails every compare |
+| `]` jumping back | 26 + 5 per byte of loop body | brackets are matched by scanning (ISSUES 1.2.1) |
+| `[` skipping | about 22 + 5 per byte skipped | the same scan, forwards |
+
+The rules that follow:
+
+1. **No comments or spaces in the program on disk.** Each would cost as much as two real instructions. Names live in a side file, `build/<name>.lst.json`.
+2. **A loop pays for its length on every pass, and a skipped `if` pays for its body.** Small hot loops are cheap; rarely-run code inside a hot loop is not. There are no calls, so shared code is repeated wherever it is used. The usual compiler trick of one big loop that dispatches to numbered blocks would scan most of the program on every step; the kit has nothing like it.
+3. **Moving the head costs per cell.** Where data sits decides how fast the code is.
+4. **Moving a value costs value × distance**: 56 + 22 per cell, for every unit of the value. Carrying the letter `a` (97) ten cells costs about 27,000. So values are made where they are used: by `+` runs on the spot, or by `,` reading a port straight into the cell that needs it.
+5. **Arithmetic counts one by one.** Clearing an unknown cell costs 42 per unit. Reading a value destroys it; a copy is two moves. Comparing two numbers costs about 340 per unit. Testing a cell for zero without changing it costs about 100 flat, if the two cells to its right are kept zero (`kit.test`).
+6. **Constants are straight runs of `+` or `-`** (at most 128, going round the wrap), not the short multiplication loops brainfuck is known for: those are slower to run. Better still, start from the value the cell already holds.
+7. **A port needs three cells side by side** (`data, port low, port high`), built once and left standing: a "station".
+
+How this changes a design, in `examples/counter.py` (prints 000, 001, 002, ...): the number is kept as its three printed characters, each in the data cell of its own port station, so printing moves nothing and converts nothing; a second cell per digit counts down to the carry, because "is it zero?" is cheap and "is it past 9?" is not.
+
+### The kit
+
+`tools/kit/__init__.py` documents every operation. In short, you choose where cells live and which way the head goes, and the kit:
+
+- emits all `<` and `>` itself, so it always knows where the head is. Loops end where they began. The head moves by a data-dependent amount only inside a travel primitive that states where it lands;
+- tracks what each cell is known to hold while building, to skip needless clearing, reach constants from the current value, and reject code that would only be right on a loop's first pass;
+- records which routine each byte belongs to, so `tools/build.py --report` shows what each routine costs and how much of that is bracket scanning;
+- writes what the code relies on (the head being at an address, a cell holding a value) to the side file. The simulator checks all of it on every run.
+
+### Reaching the screen
+
+The head starts at `0x17E00` and the screen is at `0xB8000`: 655,872 cells, more `>` than fit in the program. Measured in QEMU when the interpreter starts: `0x17E00–0x9FBFF` is all zero; `0x9FC00–0x9FFFF` is BIOS data; `0xA0000–0xB7FFF` reads `0xFF` and ignores writes; in `0xB8000–0xBFFFF` every colour byte is `0x07`, and the character bytes hold the BIOS's boot messages on rows 0, 3 and 7.
+
+So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 until the cell under the head holds `0x07`. That is `0xB8001`, the first colour byte (655,872 = 1281 × 512). Each tested cell is put back as it was. The walk costs 6.9 million x86 instructions, once. Memory past the visible screen (`0xB8FA0–0xBFFFF`) keeps what is written to it, so the OS's working cells can live there, next to the screen.
+
+### Tools
+
+| Command | What it does |
+|---|---|
+| `tools/build.py [program.py] [--report]` | builds `build/disk.img` (default program `os/hi.py`) with the files the viewer reads |
+| `tools/qemu.py [image]` | boots it without a window, waits for the halt, prints the screen |
+| `python3 -m unittest` | all tests (about a minute; some boot QEMU) |
+| `tools/viewer/run.sh "$PWD/build/disk.img"` | the viewer, on the real image (it needs the full path) |
 
 ## Real-mode memory map (reference)
 
@@ -34,6 +87,6 @@ An OS written in native brainfuck. The only x86 is the BIOS (not ours) and a bra
 | `0xA0000–0xBFFFF` | Video memory (text mode at `0xB8000`) |
 | `0xC0000–0xFFFFF` | ROMs / BIOS |
 
-## First milestone
+## First milestone (done)
 
-Boot in QEMU; the boot sector loads a brainfuck program that writes "Hi" to the screen.
+Boot in QEMU; the boot sector loads a brainfuck program that writes "Hi" to the screen. `tools/build.py && tools/qemu.py` shows it on screen row 9.

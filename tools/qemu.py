@@ -46,10 +46,11 @@ def _labels(image):
     out = {}
     path = os.path.splitext(image)[0] + ".map"
     if os.path.isfile(path):
-        for line in open(path):
-            m = re.match(r"\s*([0-9A-F]+)\s+([0-9A-F]+)\s+(\S+)\s*$", line)
-            if m:
-                out[m.group(3)] = int(m.group(1), 16)
+        with open(path) as f:
+            for line in f:
+                m = re.match(r"\s*([0-9A-F]+)\s+([0-9A-F]+)\s+(\S+)\s*$", line)
+                if m:
+                    out[m.group(3)] = int(m.group(1), 16)
     return out
 
 
@@ -104,10 +105,15 @@ def boot(image, timeout=60.0, count=False, extra=()):
             p.wait(timeout=5)
         except subprocess.TimeoutExpired:
             p.kill()
+            p.wait()
+        p.stdin.close()
+        p.stdout.close()
     if os.path.isfile(dump):
-        res.mem = open(dump, "rb").read()
+        with open(dump, "rb") as f:
+            res.mem = f.read()
     if os.path.isfile(dbg):
-        res.debug_out = open(dbg, "rb").read()
+        with open(dbg, "rb") as f:
+            res.debug_out = f.read()
     if count and os.path.isfile(log):
         res.insns = _count(log, _labels(image))
     for f in (dump, log, dbg):
@@ -126,19 +132,20 @@ def _count(log, labels):
     hlt_pc = halt + 1                      # halt: cli (1 byte), then hlt
     n, started = 0, False
     pat = re.compile(r"Trace \d+: \S+ \[[0-9a-f]+/([0-9a-f]+)/")
-    for line in open(log, errors="replace"):
-        m = pat.search(line)
-        if not m:
-            continue
-        pc = int(m.group(1), 16)
-        if not started:
-            if pc != fetch:
+    with open(log, errors="replace") as f:
+        for line in f:
+            m = pat.search(line)
+            if not m:
                 continue
-            started = True
-        if 0x7C00 <= pc < 0x7E00:
-            n += 1
-            if pc == hlt_pc:
-                break
+            pc = int(m.group(1), 16)
+            if not started:
+                if pc != fetch:
+                    continue
+                started = True
+            if 0x7C00 <= pc < 0x7E00:
+                n += 1
+                if pc == hlt_pc:
+                    break
     return n
 
 
@@ -160,7 +167,8 @@ def main():
             if row:
                 print(f"screen row {i:2}: {row}")
         if args.dump:
-            open(args.dump, "wb").write(r.mem)
+            with open(args.dump, "wb") as f:
+                f.write(r.mem)
     sys.exit(0 if r.halted else 1)
 
 
