@@ -59,9 +59,16 @@ def debug_text(r):
     return bytes(v for port, v in r["out"] if port == DEBUG_PORT).decode()
 
 
-def expected_screen(line="", panel=(), cursor_colour=0x07):
-    """The whole screen as it should be: title, panel rows (texts), the input row holding `line`."""
+def expected_screen(line="", panel=(), cursor_colour=0x07, clock=""):
+    """The whole screen as it should be: title, panel rows (texts), the input row holding `line`,
+    and the clock's text on row 23."""
     s = bytearray([0, 0x07] * 2000)
+    r23 = 23 * 160
+    for col in (cranium.CMOS, cranium.CMOS + 1, cranium.CMOS + 3):
+        s[r23 + 2 * col + 1] = 0                  # the clock's working cells, black on black
+    s[r23 + 2 * (cranium.CMOS + 1)] = 0x70
+    for i, ch in enumerate(clock):
+        s[r23 + 2 * (cranium.CLOCK + i)] = ord(ch)
     for i, ch in enumerate(cranium.TITLE):
         s[2 * i] = ord(ch)
     for r, text in enumerate(panel):
@@ -274,7 +281,7 @@ class Shell(ScreenCase):
 
     def test_the_program_runs_its_own_inputs(self):
         r = run(PROG, inputs=cranium.SIM_INPUTS)
-        self.assertScreen(r, panel=panel("halted"))
+        self.assertScreen(r, panel=panel("halted"), clock="12:34:56")
 
     def test_costs(self):
         esc = typing("\x1b", mem=None)
@@ -299,6 +306,46 @@ class Shell(ScreenCase):
         q = qemu.boot(img, keys=cranium.qemu_keys("ver\nreboot\n"), timeout=20)
         self.assertTrue(q.exited, "QEMU resets, and exits under -no-reboot")
         self.assertEqual(q.keys_sent, 11)
+
+
+def clock_typing(text, clock, **kw):
+    inputs = cranium.key_inputs(cranium.scancodes(text))
+    inputs[0x71] = bytes(clock)
+    return run(PROG, inputs=inputs, **kw)
+
+
+class Clock(ScreenCase):
+    def test_time_shows_the_bcd_registers(self):
+        r = clock_typing("time\n\x1b", [0x12, 0x34, 0x56])
+        self.assertScreen(r, clock="12:34:56")
+        self.assertEqual([o for o in r["out"] if o[0] != DEBUG_PORT], [[0x70, 4], [0x70, 2], [0x70, 0]])
+
+    def test_every_digit(self):
+        for regs, text in [([0x00, 0x00, 0x00], "00:00:00"), ([0x23, 0x59, 0x59], "23:59:59"),
+                           ([0x09, 0x10, 0x01], "09:10:01"), ([0x19, 0x48, 0x37], "19:48:37"),
+                           ([0x20, 0x26, 0x15], "20:26:15")]:
+            with self.subTest(text=text):
+                self.assertScreen(clock_typing("time\n\x1b", regs), clock=text)
+
+    def test_time_again_and_other_commands_after_it(self):
+        r = clock_typing("time\ntime\nver\nab\x1b", [0x23, 0x59, 0x09, 0x00, 0x01, 0x02])
+        self.assertScreen(r, clock="00:01:02", line="ab", panel=panel(cranium.TITLE))
+
+    def test_costs(self):
+        t = clock_typing("time\x1b", [0x23, 0x59, 0x59], mem=None)
+        tn = clock_typing("time\n\x1b", [0x23, 0x59, 0x59], mem=None)
+        self.assertLess(tn["x86"] - t["x86"], 1_000_000, "Enter with time, 23:59:59")
+
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_in_qemu(self):
+        q = qemu.boot(build.build_image(PROG.code(), "cranium", outdir=TMP), keys=cranium.qemu_keys("time\n\x1b"),
+                      extra=["-rtc", "base=2026-03-04T12:34:05"])
+        self.assertTrue(q.halted)
+        self.assertEqual(q.screen_text()[23][cranium.CLOCK:cranium.CLOCK + 6], "12:34:")
+        seconds = q.screen_text()[23][cranium.CLOCK + 6:]
+        self.assertTrue(seconds.isdigit() and 5 <= int(seconds) < 40, seconds)
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(clock="12:34:" + seconds))
+        self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
 
 
 class Tools(unittest.TestCase):

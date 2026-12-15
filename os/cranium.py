@@ -1,4 +1,5 @@
-"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 6: a small shell.
+"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 7: a small shell with a
+clock.
 
 The screen is cleared, with a title on row 0 and a prompt and cursor on row 24. A line goes to
 the debug port, and then a line editor runs. Letters, digits and space typed on the keyboard
@@ -8,7 +9,8 @@ refuses further letters. Enter runs the line as a command and answers in the rep
 
     help     lists the commands         ver      shows the version
     clear    empties the panel          halt     stops the machine
-    reboot   restarts it                anything else answers "?"; an empty line empties the panel
+    reboot   restarts it                time     shows the hardware clock's hh:mm:ss on row 23
+    anything else answers "?"; an empty line empties the panel
 
 A command is known by its first letter, or its first two for the two that start with 'h':
 "hxyz" is help (ROADMAP.md, decision 2). Esc also halts. build(probe=n) builds milestone 3's
@@ -60,6 +62,14 @@ After the switch, if c+6 is not the pad there is room: c+2 becomes the new curso
 colour. If c+6 is the pad, the line is full and c gets its '_' back: the letter is refused.
 So the cursor stops at column 77 and no flag ever reaches past home's second cell.
 
+The clock (`time`): the CMOS chip is asked for a register by writing its number to port 0x70
+and answers on port 0x71, in BCD (0x34 means 34). Its station stands on row 23, made invisible:
+data is column 59's colour cell (0 at rest), the port's low byte is column 60's character (0x70,
+shown black on black because the port's high byte is column 60's colour, 0). Each byte is
+counted down into two digit cells on row 23: every unit adds 1 to the ones digit, and every 16
+units (a counter at column 62, with the colour cell beside it 0 for kit.test) take 16 off the
+ones and add 1 to the tens. The clock shows what it read; it does not tick.
+
 Boot: the head walks to the screen as os/hi.py does (it lands on 0xB8001, the first colour
 cell), runs straight on to home and clears it, comes back to row 0 and writes the title, then
 clears every character cell after the title with a walking loop that stops on home's second
@@ -82,7 +92,9 @@ CURSOR = ord("_")
 BLANK = 0x60                  # an empty cell after the cursor: character 0x60 (the port), colour 0
 PANEL = 20                    # first row of the reply panel
 LINE_MAX = 75                 # characters the input line holds: columns 2 to 76
-HELP = "help ver clear halt reboot"
+HELP = "help ver clear time halt reboot"
+CLOCK = 72                    # row 23 column where hh:mm:ss starts
+CMOS = 59                     # row 23 columns 59 to 62: the clock's working cells
 IDLE = 0x1C                   # keyboard status with no byte waiting (measured in QEMU)
 PROBE_KEYS = 16               # key bytes the probe shows before it halts
 
@@ -122,7 +134,8 @@ def key_inputs(codes, idle=0):
 
 # What tools/build.py runs in the simulator for the profile and --report: commands typed with
 # idle polls between the key bytes, ending with "halt".
-SIM_INPUTS = key_inputs(scancodes("help\nver\nhello world 42\b\b43\n\nhalt\n"), idle=3)
+SIM_INPUTS = {**key_inputs(scancodes("help\nver\ntime\nhello world 42\b\b43\n\nhalt\n"), idle=3),
+              0x71: bytes([0x12, 0x34, 0x56])}         # the clock chip: hours, minutes, seconds (BCD)
 
 
 def text_loop(values):
@@ -146,7 +159,7 @@ def text_loop(values):
 
 def BOOT_BYTES(p):
     """Bytes of the program before the main loop (run once), for size budgets."""
-    once = ("(top level)", "to_screen", "clear_home", "title", "clear_screen", "layout", "say")
+    once = ("(top level)", "to_screen", "clear_home", "title", "clear_screen", "layout", "clock_station", "say")
     return sum(size for name, size, _ in p.routines() if name in once)
 
 
@@ -206,6 +219,15 @@ def build(probe=None):
         with p.walk(2, lands_at=end) as at:
             p.clear(at)
             p.set(at - 1, BLANK)
+
+    @p.routine
+    def clock_station():
+        """Row 23: the clock chip's station and counter, all shown black on black."""
+        for col in (CMOS, CMOS + 1, CMOS + 3):
+            p.assume(colour[23, col], 0x07)
+            p.set(colour[23, col], 0)
+        p.assume(screen[23, CMOS + 1], 0)
+        p.set(screen[23, CMOS + 1], 0x70)
 
     @p.routine
     def say(text):
@@ -370,6 +392,41 @@ def build(probe=None):
         p.out(status)
         p.add(alive, -1)
 
+    cmos = Station(colour[23, CMOS], 0x70, "cmos")
+    count16 = screen[23, CMOS + 3]                  # its colour cell and the next character are 0
+
+    @p.routine
+    def clock():
+        """hh:mm:ss on row 23 from the clock chip's registers 4, 2 and 0 (BCD)."""
+        p.assume(cmos.data, 0)
+        for reg, col in ((4, CLOCK), (2, CLOCK + 3), (0, CLOCK + 6)):
+            tens, ones = screen[23, col], screen[23, col + 1]
+            p.set(tens, ord("0"))
+            p.set(ones, ord("0"))
+            p.set(cmos.data, reg)
+            p.out(cmos)                             # ask for the register ...
+            p.add(cmos.lo, 1)
+            p.inp(Station(cmos.data, 0x71, "cmos.answer"))    # ... and read it from port 0x71
+            p.add(cmos.lo, -1)
+            p.assume(count16 + 1, 0)
+            p.assume(count16 + 2, 0)
+            p.set(count16, 16)
+            for c in (tens, ones, count16):
+                p.forget(c)                         # the loop changes them
+            with p.loop(cmos.data):
+                p.add(cmos.data, -1)
+                p.add(ones, 1)
+                p.add(count16, -1)
+
+                def carry():
+                    p.add(ones, -16)
+                    p.add(tens, 1)
+                    p.add(count16, 16)
+                p.test(count16, orelse=carry)
+            p.clear(count16)
+        for col in (CLOCK + 2, CLOCK + 5):
+            p.set(screen[23, col], ord(":"))
+
     def second_letter(cases):
         """For commands sharing a first letter: switch on the second one, with the first one's
         cell (used up, so 0) as the flag; then make the second one's cell non-zero again."""
@@ -385,6 +442,7 @@ def build(probe=None):
             ord("v"): answer(TITLE),
             ord("c"): lambda: None,                 # clear: the panel is wiped already
             ord("r"): reboot,
+            ord("t"): clock,
             CURSOR: lambda: None,                   # an empty line
         }, default=answer("?"))
         p.set(screen[24, 2], 1)
@@ -413,6 +471,7 @@ def build(probe=None):
     title()
     clear_screen()
     layout()
+    clock_station()
     say(TITLE + "\n")
     if probe is None:
         main_loop()

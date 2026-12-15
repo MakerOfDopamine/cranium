@@ -74,7 +74,7 @@ So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 u
 | row 0 | title |
 | rows 1–19 | free |
 | rows 20–22 | reply panel |
-| row 23 | column 0's colour cell is 0: the end mark for wiping the panel |
+| row 23 | column 0's colour cell is 0: the end mark for wiping the panel. Columns 59–62: the clock chip's station and counter, black on black. Columns 72–79: the clock (`time`) |
 | row 24 | input: `>` in column 0, a zero character in column 1 (the stop mark), text from column 2 |
 | `0xB8FA0` on | home |
 
