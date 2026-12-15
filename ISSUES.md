@@ -36,6 +36,7 @@ Not untenable yet ("Hi" boots in well under a second), but this is the number to
 #### 1.2.1.1: In the shell, a letter costs 210,758 x86, about two thirds of it bracket scanning [Open]
 
 Measured on `os/cranium.py` at milestone 6 (16 Dec, simulator): the main loop is 9,613 bytes, and every key byte pays to scan most of it twice (the `]` of the main loop scans back over all of it; the skipped Enter code is scanned forwards). A letter (press and release) costs 210,758 x86, an idle poll 707, Enter with `help` 362,092. In the simulator's run of the program's own inputs, bracket scanning is 61% of everything executed, and 29% of everything is the main loop's one `]`. That is about 0.1 ms per key in QEMU (estimate, at about 2 billion x86 a second), not noticeable yet, but it grows with every command added. A cheaper bracket scheme (this issue's parent) or a smaller loop (`OPEN-QUESTIONS.md` 26) would cut it.
+At milestone 8 (`time`, `mem`): the main loop is 12,163 bytes and a letter costs 262,406 x86 (measured).
 
 ### 1.2.2: The head can overwrite the IVT, BIOS data and the interpreter itself [Resolved]
 

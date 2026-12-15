@@ -207,7 +207,7 @@ def panel(text):
     return ("", "", text)
 
 
-OK = panel("?")          # the panel after Enter on a line that is not a command
+NOT_A_COMMAND = panel("?")      # the panel after Enter on a line that is not a command
 
 
 class LineEditing(ScreenCase):
@@ -219,21 +219,21 @@ class LineEditing(ScreenCase):
     def test_backspace_on_an_empty_line_does_nothing(self):
         self.assertScreen(typing("\b\b\b\x1b"), line="")
 
-    def test_enter_answers_ok_and_empties_the_line(self):
+    def test_enter_answers_and_empties_the_line(self):
         r = typing("jello world\n\x1b", idle=1)
-        self.assertScreen(r, panel=OK)
+        self.assertScreen(r, panel=NOT_A_COMMAND)
 
     def test_enter_on_an_empty_line(self):
         self.assertScreen(typing("\n\x1b"))           # an empty line empties the panel
         self.assertScreen(typing("x\n\n\x1b"))
 
     def test_typing_after_enter(self):
-        self.assertScreen(typing("abc\nxy\bz\x1b"), line="xz", panel=OK)
+        self.assertScreen(typing("abc\nxy\bz\x1b"), line="xz", panel=NOT_A_COMMAND)
 
     def test_a_full_line_still_takes_backspace_and_enter(self):
         full = LONG[:cranium.LINE_MAX]
         self.assertScreen(typing(LONG[:80] + "\bq\x1b"), line=full[:-1] + "q")
-        self.assertScreen(typing(LONG[:80] + "\b\bq\nab\x1b"), line="ab", panel=OK)
+        self.assertScreen(typing(LONG[:80] + "\b\bq\nab\x1b"), line="ab", panel=NOT_A_COMMAND)
 
     def test_costs(self):
         a = typing("a\x1b", mem=None)
@@ -250,7 +250,7 @@ class LineEditing(ScreenCase):
         q = qemu.boot(build.build_image(PROG.code(), "cranium", outdir=TMP),
                       keys=cranium.qemu_keys("jellp\bo\nab\x1b"))
         self.assertTrue(q.halted)
-        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(line="ab", panel=OK))
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(line="ab", panel=NOT_A_COMMAND))
         self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
 
 
@@ -358,10 +358,10 @@ class MemoryAndSerial(ScreenCase):
         self.assertEqual([o for o in r["out"] if o[0] == 0x70], [[0x70, 0x18], [0x70, 0x17]])
 
     def test_every_byte_in_hex(self):
-        for b in range(0, 256, 2):
-            r = clock_typing("mem\n\x1b", [b, b + 1])
+        for b in range(256):
+            r = clock_typing("mem\n\x1b", [b, b ^ 0xFF])
             got = bytes(r["peek"][0][23 * 160 + 2 * cranium.MEM:23 * 160 + 2 * cranium.MEM + 8:2]).decode()
-            self.assertEqual(got, f"{b:02X}{b + 1:02X}")
+            self.assertEqual(got, f"{b:02X}{b ^ 0xFF:02X}")
 
     def test_mem_then_time_then_another_command(self):
         r = clock_typing("mem\ntime\nver\nmem\nx\x1b", [0xFF, 0xFE, 0x01, 0x02, 0x03, 0x7C, 0x00])

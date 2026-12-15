@@ -2,6 +2,8 @@
 
 Written overnight on 16 Dec as a plan for the next builder. Nothing in it is built yet, except "Hi".
 
+**Status (later on 16 Dec):** milestones 1 to 8 are built, as `os/cranium.py`, with tests in `tests/test_cranium.py`. Where the build differs from this plan is listed in `OPEN-QUESTIONS.md`, "Overnight 16 Dec: the OS build".
+
 A normal hobby OS grows in a known order: print text, clear the screen, read the keyboard, echo keys, edit a line, run commands, read the clock, and so on. This file puts those steps in order for Cranium, least complex first. Each step says what you see, which hardware it touches, how it fits brainfuck's prices, how it is tested, and when it is done.
 
 Numbers marked **measured** were measured tonight, in the simulator or in QEMU, with throwaway probe programs. Numbers marked **estimate** are worked out, not run. Facts marked **from memory** are not checked.
