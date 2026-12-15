@@ -92,7 +92,7 @@ Every cell of row 24 after the cursor holds character `0x60` and colour 0 (black
 | `+11` | spare (the key probe's countdown) |
 | `+12, +13, +14` | first serial port's station (`0x3F8`) |
 
-Around the cursor's character cell `c` on row 24: `c+1` (its colour) is where the key is read; `c+2`, `c+3` are the station's port (`0x60`, 0); `c+5` is the scancode switch's flag; `c+6` is `0x60`, or home's pad when the line is full; `c+7` marks "a letter was typed". The comments at the top of `os/cranium.py` explain how each key is handled there.
+Around the cursor's character cell `c` on row 24: `c+1` (its colour) is where the key is read; `c+2`, `c+3` are the station's port (`0x60`, 0), and `c+3` is also the scancode switch's flag; `c+5` marks "Backspace moved the cursor back"; `c+6` is `0x60`, or home's pad when the line is full; `c+7` marks "a letter was typed" (set before the switch, taken off by every case that is not a letter). The comments at the top of `os/cranium.py` explain how each key is handled there.
 
 ### Tools
 

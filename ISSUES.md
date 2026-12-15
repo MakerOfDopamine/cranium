@@ -33,14 +33,43 @@ Deferred: keep the runtime scan and measure. If performance is untenable, change
 Measured (15 Dec, `tools/build.py --report`): a `]` that jumps back costs 26 x86 instructions plus 5 per byte of loop body; a plain `+` costs 9. Bracket scanning is 49% of all instructions executed by "Hi" (`os/hi.py`) and 75% of `examples/counter.py`, a small program with a 210-byte main loop. So scanning is already the largest single cost, and it grows with program size: an OS main loop of 20 KiB would cost about 100,000 instructions per pass before doing anything.
 Not untenable yet ("Hi" boots in well under a second), but this is the number to watch. The boot sector has 280 bytes free, so a faster scheme that still copes with code changing itself may fit; that is a design change for the user to decide.
 
-#### 1.2.1.1: In the shell, a letter costs 210,758 x86, about two thirds of it bracket scanning [Open]
+#### 1.2.1.1: In the shell, a letter costs 210,758 x86, about two thirds of it bracket scanning [Progress]
 
 Measured on `os/cranium.py` at milestone 6 (16 Dec, simulator): the main loop is 9,613 bytes, and every key byte pays to scan most of it twice (the `]` of the main loop scans back over all of it; the skipped Enter code is scanned forwards). A letter (press and release) costs 210,758 x86, an idle poll 707, Enter with `help` 362,092. In the simulator's run of the program's own inputs, bracket scanning is 61% of everything executed, and 29% of everything is the main loop's one `]`. That is about 0.1 ms per key in QEMU (estimate, at about 2 billion x86 a second), not noticeable yet, but it grows with every command added. A cheaper bracket scheme (this issue's parent) or a smaller loop (`OPEN-QUESTIONS.md` 26) would cut it.
 At milestone 8 (`time`, `mem`): the main loop is 12,163 bytes and a letter costs 262,406 x86 (measured).
+After the media-key fix (ISSUES 23) and the changes below (16 Dec, all measured in the simulator with `tools/compare` against the commit before each): a letter costs 67,106 x86 (271,662 before them), Backspace 69,543, Enter on an empty line 193,317 (304,422), Enter running `help` 343,505 (454,610), boot to the first key 8,141,078 (10,005,449). The inner key loop is about 3 KB. What is left of a letter is still mostly bracket scanning: the inner loop's `]` and the switch skipping the cases it does not take.
 
 ##### 1.2.1.1.1: The command code sat inside the loop that every key byte runs [Resolved]
 
 Every key byte paid to scan the code that only Enter runs: forwards when `when(entered)` skipped it, and backwards at the main loop's `]`. Fixed (16 Dec, 5752df3): the main loop is two loops. The inner one handles key bytes, and Enter and Esc end it (their cases also zero a home cell, `typing`, which reuses the key probe's counter cell); the outer one runs the line and starts the inner one again. Measured with `tools/compare/specs/os_nested_loop.py` (original 2fe61bb, candidate 5752df3, the 23 key scripts of `specs/os_cases.py`): "Mixed", 15.9% fewer x86 summed over the scripts, cheaper on 22, dearer on 1 (boot then Esc, by 306). A letter (press and release) costs 92,944 x86 instead of 271,662; Enter running `help` 365,808 instead of 454,610; an idle poll is unchanged (707). 50 more bytes.
+
+##### 1.2.1.1.2: Enter and Esc came back from home by 159 `<`, three times in the key loop [Resolved]
+
+The cases that go home (Esc, Enter, keypad Enter) came back to row 24's start in a straight run, code that every key byte scans. Fixed (16 Dec, e26d71e): they scan left along the characters to column 1's zero, then right to the cursor: 456 bytes fewer, dearer only when they run. Spec `tools/compare/specs/os_way_back.py`: "Mixed", cheaper on 22 of 23 scripts, dearer on boot-then-Esc by 1,238 x86. A letter 92,944 → 83,860.
+
+##### 1.2.1.1.3: The key switch's flag was four cells from the key [Resolved]
+
+Every level of the scancode switch moved to its flag at c+5 and back, and every case body moved five cells to the cursor and back. Fixed (16 Dec, 5865f7e): the flag is c+3, the station's high byte (0 when the switch starts); Backspace's mark moved to c+5, and the `0xE0` case sets c+3 back to 0 while it reads. Spec `os_switch_flag.py`: "Cheaper", never dearer; 164 bytes fewer; a letter 83,860 → 80,292.
+
+##### 1.2.1.1.4: Each of the 37 letter cases marked "a letter was typed" [Resolved]
+
+Fixed (16 Dec, a18ffc1): c+7 is set once before the switch and the five other paths (Esc, Enter, Backspace, `0xE0`, the default) take it off. Spec `os_letter_mark.py`: "Cheaper", never dearer; 293 bytes fewer; a letter 80,292 → 74,458.
+
+##### 1.2.1.1.5: A digit's case was a run of 38 to 47 `-`, a space's 63 [Resolved]
+
+The case code is scanned on every key byte and runs only when its key is pressed (`tools/search`'s "L = 100" case). Fixed (16 Dec, debcaec): where it is shorter, a case makes its character with a multiply loop counted on c+1 (the switched cell, 0 inside a case and 0 again when the loop ends), `letter_loop()` in `os/cranium.py`. Spec `os_letter_loops.py`: "Cheaper", never dearer; 382 bytes fewer; a letter 74,458 → 67,106, and every key tried (`a`, `0`, space, `5`, `z`, `q`, `m`) is cheaper.
+
+##### 1.2.1.1.6: Every key byte travels from home to the cursor and back [Open]
+
+Of a key byte's cost (31,686 x86 for a press of `a`, measured at debcaec in the simulator), `to_cursor` and `to_home` are 4,741: 159 `<`, a scan right to the cursor and a scan right to home. Waiting for the key at the cursor instead (the cursor's station can poll port `0x64` by adding 4 to its port cell, as the `0xE0` case does) would drop both, and the inner loop's code with them. But the inner loop would then have to end each pass on a cell found again near the cursor (it moves by -2, 0 or +2), which the kit cannot express (ISSUES 3.3), and Enter and Esc would need another way to end it. Estimate: about 10,000 x86 less per letter (both trips, twice, and a few hundred bytes less to scan). Not tried.
+
+##### 1.2.1.1.7: Key releases go through the whole switch [Open]
+
+Half of all key bytes are releases (`0x80` and up), and each counts down past every case to the default: 3,734 x86 more than a press of `a` (measured at debcaec: 35,420 against 31,686), most of it `key`. The roadmap suggested dropping releases before the switch. There is no cheap test for "128 or more" in brainfuck (a countdown costs about 20 x86 per unit). Reading port `0x60` twice (at home to filter, then at the cursor) would rely on the controller giving the same byte again, which QEMU does (`ROADMAP.md`, measured), but the simulator's port queue cannot model, so it could not be compared fairly. Not tried.
+
+##### 1.2.1.1.8: The replies still pay for the trip from row 24 to the panel in every command's code [Open]
+
+`OPEN-QUESTIONS.md` 26. Since 1.2.1.1.1 this code is outside the key loop, so it no longer costs anything per letter; it costs only on Enter (the outer loop's `]` and the command switch skipping it: Enter on an empty line is 193,317 x86, of which `main_loop` 71,146 and `command` 39,912 are nearly all scanning). Moving a code number from row 24 to the panel with a `drain` costs about 56 + 22 per cell per unit (ISSUES 3.1), about 7,000 x86 per unit for the 324 cells, which eats much of the gain. Not tried.
 
 ### 1.2.2: The head can overwrite the IVT, BIOS data and the interpreter itself [Resolved]
 
@@ -81,6 +110,10 @@ The head starts at `0x17E00`, the screen is at `0xB8000`, and `0xA0000–0xB7FFF
 
 `tools/search` (`walk.candidates`) tried every stride from 256 to 2,399 and every number of plain `>` before it, followed on a QEMU memory dump. The cheapest that keeps "Hi" under the 2,400 bytes `tests/test_programs.py` allows is a stride of 2148 from `0x17E01`, landing on `0xB8589` (row 8's colour byte, 23 cells before "Hi"): 6,638,894 x86 against 6,870,094 ("Cheaper", 3.4%; spec `tools/search/specs/search_hi_walk.py` on branch `search/hi-walk`, commit 2d70d82), for 220 more bytes (2,387). It boots in QEMU. It tests no cell of the BIOS data at `0x9FC00–0x9FFFF` (the stride of 512 tests two), so it needs nothing beyond what this issue already records. Waiting for the user's decision.
 A walk cannot do much better: every `>` run inside a loop costs 5 to run and 5 to be scanned by the loop's `]`, so about 10 per cell is the floor (6.56 million for the whole distance); only `>` outside any loop costs 5, and those take a byte each of the 64 KiB program. With 63.6 KiB of program the best walk costs 6.26 million (worked out, not run).
+
+#### 3.2.1.1: `os/cranium.py` walks in strides of 4399 [Resolved]
+
+The shell does not need to land on row 0: it goes home first. `tools/search`'s walk family with home as the target (16 Dec) finds a stride of 4399 from `0x17E01`, landing on `0xB8F8B` (row 24, column 69's colour, 21 cells before home), the cheapest walk with no more bytes than the stride of 512. It tests no cell of the BIOS data (the stride of 512 tests `0x9FC01` and `0x9FE01`, which hold 0 under SeaBIOS). Like every walk it relies on what this issue records (zero RAM, the gap reading `0xFF`, colour bytes `0x07`), which is QEMU's SeaBIOS, measured; another BIOS needs re-measuring. Applied (90dbc5b): spec `tools/compare/specs/os_walk.py`, "Cheaper", never dearer, 266,461 x86 less per boot and 91 bytes fewer; it boots in QEMU and runs in the simulator from QEMU's own memory (`tests/test_cranium.py`). `os/hi.py` is unchanged (3.2.1 still waits for you).
 
 ### 3.2.2: `DESIGN.md` did not say that memory after the screen starts as `0x20`/`0x07` [Resolved]
 
@@ -200,6 +233,10 @@ The tests wait for the halt and read memory; nothing could type. Measured on the
 
 `os/cranium.py` waits for a key by reading port `0x64` and subtracting `0x1C`, the value QEMU's keyboard controller gives when no byte waits (`0x1D` when one does). Anything else reads as "a byte waits"; port `0x60` then gives the last byte again (usually a key release, ignored), so on a machine with another idle value the likely failure is a busy loop, and a repeated letter if the last byte was a press. Testing bit 0 alone would cost about ten times more per poll (estimate). It costs 707 x86 per poll as it is (measured; the roadmap's 354 was the prototype's figure divided by twice the polls that ran).
 
+## 19.1: Waiting for exactly `0x1D` would make an idle poll 28% cheaper [Open]
+
+A `,`, 29 `-` and a loop on the result (`,-----------------------------[,-----------------------------]`) polls until the status is exactly `0x1D`: 510 x86 per idle poll instead of 707 (measured in the simulator, 16 Dec, on QEMU's two values only), and 12 bytes fewer. It is not the same job: any other status (another machine's idle value, a mouse byte's `0x3D`) would wait for ever, where the code today reads a byte at once. So `tools/compare` cannot call it equivalent on all inputs, and it was not applied. Worth deciding together with this issue. An idle poll's cost only sets how often the keyboard is looked at; nothing waits on it.
+
 # 20: `tools/build.py --report` and the profile ran an interactive program with no input, to the instruction limit [Resolved]
 
 The simulator's `,` reads `0xFF` once a port's queue is empty, so a program waiting for keys either spins until the limit or reads `0xFF` as a key. Fixed (16 Dec): a kit program may set `SIM_INPUTS = {port: bytes}`; `tools/build.py` passes them to the profile run and to `--report`, says so in the report, and records them in `<name>.prof.json`.
@@ -220,3 +257,7 @@ Fixed (16 Dec): `0xE0` is a case of the key switch. It waits for the next byte i
 # 24: `time` trusts the clock chip to be in BCD, 24-hour mode [Open]
 
 Low priority. `time` shows each nibble of the chip's bytes as a digit. QEMU's chip is in BCD, 24-hour mode, as most BIOSes leave it. In binary mode, or in 12-hour mode (bit 7 of the hours marks PM), the time would show wrong: `0x92` (2 PM in 12-hour mode) as `92`, a binary 59 (`0x3B`) as `3;`. Checked on all 256 values per register in the simulator (`OddSequences.test_time_shows_any_byte_as_two_nibbles`); nothing breaks, the digits are just wrong. Reading status register B (`0x0B`) would tell the modes apart.
+
+# 25: The boot cleared each blank character with 32 loop passes [Resolved]
+
+`clear_screen` cleared every character cell after the title with `[-]`, and nearly all of them hold a blank (`0x20`) at boot: 32 passes each, 2.84 million x86 for the screen. Fixed (16 Dec, 7031331): 32 `-` first, then `[-]`, which finds 0 and does nothing; any other character still ends 0. Spec `tools/compare/specs/os_clear.py` (the 23 key scripts, QEMU's own start screen and a screen of every byte value, fixed before the run): "Mixed", cheaper on 24 of 25; dearer only on the screen of every byte value, by 979,262 (a 0 there takes 224 passes instead of none), which no BIOS leaves. Boot to Esc: 9,740,532 → 8,145,194 x86; from QEMU's start screen 9,969,054 → 8,370,176. 32 more bytes, run once. The roadmap's item 5.

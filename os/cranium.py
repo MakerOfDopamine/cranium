@@ -63,7 +63,9 @@ column 1's zero as its flag) answers; and a walking loop wipes row 24 from the c
 to column 1's zero. A switch uses its cell up (leaves it 0), so the cells it used are made
 non-zero again first, or the wipe would stop early.
 
-A letter's case only adds to c (the cursor's '_' becomes the letter: 'a' is +2) and marks c+7.
+c+7 is set to 1 ("a letter was typed") before the switch; every case that is not a letter, and
+the default, takes it off again. A letter's case only adds to c (the cursor's '_' becomes the
+letter: 'a' is +2), with a short loop on c+1 where that is fewer bytes.
 After the switch, if c+6 is not the pad there is room: c+2 becomes the new cursor and c+3 its
 colour. If c+6 is the pad, the line is full and c gets its '_' back: the letter is refused.
 So the cursor stops at column 77 and no flag ever reaches past home's second cell.
@@ -420,7 +422,7 @@ def build(probe=None):
     def advance():
         """A letter was typed at c: move the cursor on, or refuse it if the line is full."""
         with p.when(cur + 7):
-            # c+7 is 1, as the case left it: from here on it means "full" until room is found
+            # c+7 is 1, as set before the switch: from here on it means "full" until room is found
             with p.when(cur + 6):                   # 0x60, or the pad when the line is full
                 p.assume(cur + 6, BLANK)
                 p.add(cur + 5, 1)

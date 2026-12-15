@@ -531,6 +531,16 @@ class Model(ScreenCase):
                 self.assertScreen(run(PROG, inputs=inputs, mem=None if seed % 2 else START_MEM),
                                   **self.expect(codes, regs))
 
+    def test_costs_after_the_optimisation_pass(self):
+        # measured 16 Dec after ISSUES 1.2.1.1.1-5, 3.2.1.1 and 25: a letter 67,106 x86, Enter
+        # on an empty line 193,317, boot to Esc 8,141,078. Headroom for later milestones.
+        esc = typing("\x1b", mem=None)
+        a = typing("a\x1b", mem=None)
+        enter = typing("\n\x1b", mem=None)
+        self.assertLess(esc["x86"], 8_500_000, "boot, then Esc")
+        self.assertLess(a["x86"] - esc["x86"], 90_000, "a letter: press and release")
+        self.assertLess(enter["x86"] - esc["x86"], 260_000, "Enter on an empty line")
+
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_keys_typed_while_a_command_runs(self):
         # keys pressed with no gap, while mem and time are still at work: the controller holds them
