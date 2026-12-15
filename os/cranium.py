@@ -1,8 +1,9 @@
-"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 4: the screen cleared,
-a title on row 0, a prompt and a cursor on row 24, a line on the debug port, and then echo:
-letters, digits and space typed on the keyboard appear at the cursor. Esc halts the machine.
-A full line (75 characters) refuses further letters. build(probe=n) builds milestone 3's key
-probe instead.
+"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 5: the screen cleared,
+a title on row 0, a prompt and a cursor on row 24, a line on the debug port, and then a line
+editor: letters, digits and space typed on the keyboard appear at the cursor, Backspace takes
+the last one back, Enter answers "ok" in the reply panel and empties the line. Esc halts the
+machine. A full line (75 characters) refuses further letters. build(probe=n) builds milestone
+3's key probe instead.
 
 Build and run (never to the default name: a running viewer may have build/disk.img open):
 
@@ -34,6 +35,14 @@ first zero character cell after the cursor is home's pad). Around the cursor's c
     c+4   0x60                         c+5  0: the switch's flag
     c+6   0x60, or home's pad (0)      c+7  0: "a letter was typed"
           when the line is full             (home's second cell when the line is full)
+
+c+3 also marks "Backspace moved the cursor back", for the colour fix after the switch.
+
+Backspace is all local: if c-2 holds a letter (not column 1's zero), c becomes 0x60 and c-2
+the cursor. Enter, like Esc, has to reach home, which is not at a fixed distance from the
+cursor: its case scans there, sets "entered" and scans back. The line is then run at home:
+the panel is wiped and answers, and a walking loop wipes row 24 from the cursor leftwards to
+column 1's zero.
 
 A letter's case only adds to c (the cursor's '_' becomes the letter: 'a' is +2) and marks c+7.
 After the switch, if c+6 is not the pad there is room: c+2 becomes the new cursor and c+3 its
@@ -101,7 +110,7 @@ def key_inputs(codes, idle=0):
 
 # What tools/build.py runs in the simulator for the profile and --report: a line typed with
 # idle polls between the key bytes, then Esc (which halts).
-SIM_INPUTS = key_inputs(scancodes("hello world 42\x1b"), idle=3)
+SIM_INPUTS = key_inputs(scancodes("hello world 42\b\b43\n\x1b"), idle=3)
 
 
 def build(probe=None):
@@ -115,6 +124,7 @@ def build(probe=None):
     status = p.station(HOME + 2, 0x64, "status")    # keyboard status; also used for reboot
     wait = p.cell(HOME + 5, "wait")
     alive = p.cell(HOME + 6, "alive")               # the main loop runs while this is not 0
+    entered = p.cell(HOME + 7, "entered")           # Enter was pressed: run the line
     debug = p.station(HOME + 8, 0xE9, "debug")
     count = p.cell(HOME + 11, "keys to go")
 
@@ -215,21 +225,36 @@ def build(probe=None):
             p.add(cur + 7, 1)
         return case
 
-    def esc():
-        to_home()
-        p.add(alive, -1)
-        p.goto(colour[24, 0])
-        p.scan(2, lands_at=cur + 1)                 # the cursor's colour is 0 inside a case
-        found_cursor()
-        p.assume(cur + 5, 1)                        # the switch's flag, inside a case
+    def at_home(cell):
+        """A case that must change a home cell: scan there, add 1, scan back."""
+        def case():
+            to_home()
+            p.add(cell, 1 if cell != alive else -1)
+            p.goto(colour[24, 0])
+            p.scan(2, lands_at=cur + 1)             # the cursor's colour is 0 inside a case
+            found_cursor()
+            p.assume(cur + 5, 1)                    # the switch's flag, inside a case
+        return case
+
+    def backspace():
+        with p.when(cur - 2):                       # a character (column 1's zero: empty line)
+            p.add(cur, BLANK - CURSOR)              # the cursor's cell is an empty one again
+            p.add(cur + 7, 1)
+        with p.when(cur + 7):
+            p.add(cur - 2, CURSOR)                  # the character's cell (now 0) is the cursor
+            p.add(cur + 3, 1)                       # mark: the old cursor's colour must go to 0
 
     @p.routine
     def key():
         p.inp(Station(cur + 1, 0x60, "key"))
         cases = {sc: typed(ch) for ch, sc in SCANCODES.items()}
-        cases[ESC] = esc
+        cases[ESC] = at_home(alive)
+        cases[ENTER] = at_home(entered)
+        cases[BACKSPACE] = backspace
         p.switch(cur + 1, cur + 5, cases)          # key releases and other keys: nothing
-        p.add(cur + 1, 0x07)                        # the cursor's colour again
+        p.add(cur + 1, 0x07)                        # the cursor's colour again ...
+        with p.when(cur + 3):                       # ... unless Backspace moved the cursor back:
+            p.add(cur + 1, -0x07)                   # then this cell is the station's high byte
         advance()
 
     @p.routine
@@ -249,6 +274,40 @@ def build(probe=None):
                 p.set(cur, CURSOR)
 
     @p.routine
+    def wipe_panel():
+        """Rows 20 to 22: every character 0. Stops on row 23 column 0's colour (0)."""
+        p.goto(colour[PANEL, 0])
+        with p.walk(2, lands_at=colour[PANEL + 3, 0], writes=[(screen[PANEL, 0].addr, screen[PANEL + 3, 0].addr)]) as at:
+            p.clear(at - 1)
+
+    @p.routine
+    def reply(row, text):
+        """Text on a panel row just wiped. About 95 bytes and 900 x86 per character."""
+        for i, ch in enumerate(text):
+            p.assume(screen[PANEL + row, i], 0)
+            p.set(screen[PANEL + row, i], ord(ch))
+
+    @p.routine
+    def wipe_line():
+        """Row 24 from the cursor back to column 2: every cell an empty one (0x60, colour 0);
+        then column 2 is the cursor. Stops on column 1's zero."""
+        to_cursor()
+        p.goto(cur)
+        with p.walk(-2, lands_at=screen[24, 1], writes=[(ROW, HOME)]) as at:
+            p.set(at, BLANK)
+            p.clear(at + 1)
+        p.assume(screen[24, 2], BLANK)
+        p.assume(colour[24, 2], 0)
+        p.set(screen[24, 2], CURSOR)
+        p.set(colour[24, 2], 0x07)
+
+    @p.routine
+    def run_line():
+        wipe_panel()
+        reply(2, "ok")
+        wipe_line()
+
+    @p.routine
     def main_loop():
         p.set(alive, 1)
         with p.loop(alive):
@@ -256,6 +315,8 @@ def build(probe=None):
             to_cursor()
             key()
             to_home()
+            with p.when(entered):
+                run_line()
 
     to_screen()
     p.goto(pad)

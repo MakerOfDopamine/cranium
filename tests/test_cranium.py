@@ -155,7 +155,7 @@ class Echo(ScreenCase):
                 self.assertScreen(typing(text + "\x1b", idle=2), line=text)
 
     def test_other_keys_and_releases_do_nothing(self):
-        # arrows (with their 0xE0 prefix), F1, left Shift, Enter and Backspace before milestone 5
+        # arrows (with their 0xE0 prefix), F1, left Shift, a lone release
         codes = [0xE0, 0x48, 0xE0, 0xC8, 0x3B, 0xBB, 0x2A, 0xAA, 0x9E] + cranium.scancodes("ok\x1b")
         r = run(PROG, inputs=cranium.key_inputs(codes))
         self.assertScreen(r, line="ok")
@@ -177,8 +177,8 @@ class Echo(ScreenCase):
         # a press, its release and Esc are read (Esc halts before its release): 3 x 50 idle polls
         self.assertEqual((idle["x86"] - one["x86"]) / 150, 707, "x86 per idle poll")
         self.assertLess(esc["x86"], 10_200_000, "boot, then Esc")
-        self.assertLess(one["x86"] - esc["x86"], 100_000, "a letter: press and release")
-        self.assertLess(two["x86"] - one["x86"], 100_000, "a second letter")
+        self.assertLess(one["x86"] - esc["x86"], 150_000, "a letter: press and release")
+        self.assertLess(two["x86"] - one["x86"], 150_000, "a second letter")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_in_qemu(self):
@@ -189,6 +189,53 @@ class Echo(ScreenCase):
         self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(line=text))
         self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
         self.assertEqual(q.screen_text()[24][:len(text) + 3], "> " + text + "_")
+
+
+OK = ("", "", "ok")       # the panel after Enter
+
+
+class LineEditing(ScreenCase):
+    def test_backspace(self):
+        self.assertScreen(typing("\b\bab\bc\b\b\b\bz\x1b"), line="z")
+        self.assertScreen(typing("hello\b\x1b"), line="hell")
+        self.assertScreen(typing("a\b\x1b"), line="")
+
+    def test_backspace_on_an_empty_line_does_nothing(self):
+        self.assertScreen(typing("\b\b\b\x1b"), line="")
+
+    def test_enter_answers_ok_and_empties_the_line(self):
+        r = typing("hello world\n\x1b", idle=1)
+        self.assertScreen(r, panel=OK)
+
+    def test_enter_on_an_empty_line(self):
+        self.assertScreen(typing("\n\x1b"), panel=OK)
+        self.assertScreen(typing("\n\n\x1b"), panel=OK)
+
+    def test_typing_after_enter(self):
+        self.assertScreen(typing("abc\nxy\bz\x1b"), line="xz", panel=OK)
+
+    def test_a_full_line_still_takes_backspace_and_enter(self):
+        full = LONG[:cranium.LINE_MAX]
+        self.assertScreen(typing(LONG[:80] + "\bq\x1b"), line=full[:-1] + "q")
+        self.assertScreen(typing(LONG[:80] + "\b\bq\nab\x1b"), line="ab", panel=OK)
+
+    def test_costs(self):
+        a = typing("a\x1b", mem=None)
+        back = typing("a\b\x1b", mem=None)
+        enter = typing("a\n\x1b", mem=None)
+        enter20 = typing("x" * 20 + "\n\x1b", mem=None)
+        x20 = typing("x" * 20 + "\x1b", mem=None)
+        self.assertLess(back["x86"] - a["x86"], 150_000, "Backspace")
+        self.assertLess(enter["x86"] - a["x86"], 300_000, "Enter on a 1-letter line")
+        self.assertLess(enter20["x86"] - x20["x86"], 500_000, "Enter on a 20-letter line")
+
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_in_qemu(self):
+        q = qemu.boot(build.build_image(PROG.code(), "cranium", outdir=TMP),
+                      keys=cranium.qemu_keys("hellp\bo\nab\x1b"))
+        self.assertTrue(q.halted)
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(line="ab", panel=OK))
+        self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
 
 
 class Tools(unittest.TestCase):
