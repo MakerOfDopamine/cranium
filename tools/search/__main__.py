@@ -50,11 +50,16 @@ def table(r):
              f"   {'':22}{'code':34}{'bytes':>6}{'mean x86':>10}{'max':>8}{'objective':>11}{'cheaper/dearer cases':>22}"]
     for L in r["Ls"]:
         lines.append(f"   L = {L}")
-        rows = [("kit", k)]
+        o = k[f"L{L}"]
+        lines.append(f"   {'kit':22}{k['code']:34}{k['bytes']:>6}{k['mean']:>10.1f}{k['max']:>8}{o['objective']:>11.1f}")
+        rows = []
         for kind, label in (("never_dearer", "best, never dearer"), ("total", "best in total")):
-            got = r[kind][L]
-            if got:
-                rows.append((label, got[0]))
+            got = r[kind][str(L)] if str(L) in r[kind] else r[kind].get(L)
+            best = got[0] if got else None
+            if best is None or best[f"L{L}"]["objective"] >= k[f"L{L}"]["objective"] and not best[f"L{L}"]["cheaper"]:
+                lines.append(f"   {label:22}nothing cheaper than the kit")
+                continue
+            rows.append((label, best))
         for label, d in rows:
             o = d[f"L{L}"]
             lines.append(f"   {label:22}{d['code']:34}{d['bytes']:>6}{d['mean']:>10.1f}{d['max']:>8}"
@@ -66,8 +71,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("names", nargs="*")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--table", action="store_true", help="print the tables from build/search_results.json; search nothing")
     args = ap.parse_args()
     j = jobs()
+    if args.table:
+        with open(os.path.join(search.ROOT, "build", "search_results.json")) as f:
+            saved = json.load(f)
+        for name, r in saved.items():
+            if isinstance(r, dict) and "kit" in r and (not args.names or name in args.names):
+                print(table(r), "\n")
+        return
     if args.list:
         for t in tasks.tasks() + [tasks.copy(), constants.carry_task()]:
             print(f"{t.name:16} {t.what}\n{'':16} allowed cells {t.allowed}, zero on entry {list(t.zero)}, "
