@@ -2,11 +2,13 @@
 
 An operating system written in brainfuck. The only x86 is a brainfuck interpreter in the 512-byte boot sector; everything else runs as brainfuck on the bare (virtual) machine. See `DESIGN.md`.
 
-So far it boots and writes "Hi" on the screen.
+So far it boots and writes "Hi" on the screen (`os/hi.py`). The OS itself, `os/cranium.py`, is being built milestone by milestone as `ROADMAP.md` lays out.
 
 ```
 tools/build.py --report     # build/disk.img from os/hi.py, with a cost report
 tools/qemu.py               # boot it in QEMU without a window and print the screen
+tools/build.py os/cranium.py -o cranium --report   # the OS, as build/cranium.img
+tools/qemu.py build/cranium.img
 python3 -m unittest         # all tests (about a minute)
 ```
 
