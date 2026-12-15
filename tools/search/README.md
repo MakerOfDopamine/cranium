@@ -51,9 +51,9 @@ Run on 15 Dec at commit df4724c (main). The full tables are at the end; this is 
 | monus | `[->>+<[>-<->]>[->>+<]<<<]` | family (each `test` shape found, with monus's bodies, redundant moves removed): `[->[->>+<]>-[+>>+<]<<<]`, cheaper on all 65,536 pairs | 41,106.7 → 38,311.6 | 25 → 23 | Cheaper (below) |
 | switch | built from `when` and constants | not searched (too long to enumerate; see above) | | | |
 
-### Changes made on branches, waiting for a decision
+### Changes made on branches
 
-None of these is on main. Each branch is on top of main, and its specs name the main commit before the change as the original. The spec files named in this section exist only on their branches.
+1 and 2 were merged into main on 15 Dec at the user's go-ahead; 3 is still only on its branch, waiting for a decision. Each spec names the main commit before its change as the original. The walk's spec exists only on its branch.
 
 **1. `kit.test()`** (branch `search/test-shape`). Two commits, kept apart because only the first is what the search found:
 
@@ -113,7 +113,7 @@ Also checked: `tests/test_programs.py` on the branch boots it in QEMU and runs i
 | "Hi", kit changes alone | 6,870,094 | 6,870,094 | none: "Hi" uses no test() | verified (`search_hi_test.py`) |
 | counter | 289,947 | 289,921 (test() branch, commit a; b changes nothing here) | −26 x86 | verified |
 | counter | 289,947 | 282,346 (carry branch) | −2.6% | verified |
-| counter, both branches | 289,947 | about 282,320 | about −2.6% | estimate: the two changes touch different bytes and should add up; not run |
+| counter, both branches | 289,947 | 282,320 | −2.6% | verified: measured after merging both into main |
 
 ### Estimates (worked out, not run)
 

@@ -139,13 +139,15 @@ A `tools/compare` spec cannot say that some inputs are more common than others. 
 
 `tools/search` (15 Dec) checks every program up to the kit's own length for clear, drain, `test` (all forms) and `when`, and families of longer ones for copy, constants and the walk, against contracts taken from the kit's code, on every input. Results and tables: `tools/search/README.md`. The kit's code is the cheapest for clear, drain, copy, `when` and constants outside loops; the gains found are below.
 
-## 16.1: `test()` has a shape that is never dearer [Open]
+## 16.1: `test()` has a shape that is never dearer [Resolved]
 
-The search found `[ > then > + < ] > - [ + else > ]` instead of `>+< [ > - then ] > [ - else > ]`: same bytes, 2 x86 cheaper when the cell is zero, never dearer; 26 x86 of the counter's 289,947. Separately, by hand: starting the then-body on the tested cell instead of cell+1 drops moves that cancel, which makes `monus` 6.8% cheaper and 2 bytes shorter (never dearer, all 65,536 pairs; the search's monus family reaches the same code by removing those moves). That is a change to `test()`'s contract that a `raw()` then-body could notice. Branch `search/test-shape`, two commits (dd6e3a1 the shape, 6b4531b the then-body), specs `tools/search/specs/search_{test_both,test_else,dec_test,monus,counter_test,hi_test}.py`. Waiting for the user's go-ahead.
+The search found `[ > then > + < ] > - [ + else > ]` instead of `>+< [ > - then ] > [ - else > ]`: same bytes, 2 x86 cheaper when the cell is zero, never dearer; 26 x86 of the counter's 289,947. Separately, by hand: starting the then-body on the tested cell instead of cell+1 drops moves that cancel, which makes `monus` 6.8% cheaper and 2 bytes shorter (never dearer, all 65,536 pairs; the search's monus family reaches the same code by removing those moves). That is a change to `test()`'s contract that a `raw()` then-body could notice. Branch `search/test-shape`, two commits (dd6e3a1 the shape, 6b4531b the then-body), specs `tools/search/specs/search_{test_both,test_else,dec_test,monus,counter_test,hi_test}.py`.
+Resolved (15 Dec): both commits merged into main at the user's go-ahead.
 
-## 16.2: The counter's carry is cheaper as a loop on the test's flag [Open]
+## 16.2: The counter's carry is cheaper as a loop on the test's flag [Resolved]
 
-A change to `examples/counter.py`, not the kit: digit -= 10 and left += 10 as two passes of a loop on `left+1` (zero in `test()`'s else-body). Dearer to run, 5 bytes shorter, and the carry is scanned on every pass but run on one in ten: the whole counter is 2.6% cheaper ("Cheaper"; 2.7% for 255 lines). Branch `search/counter-carry` (commit 07776ac), specs `tools/search/specs/search_counter_carry{,_255}.py`. Waiting for the user's decision.
+A change to `examples/counter.py`, not the kit: digit -= 10 and left += 10 as two passes of a loop on `left+1` (zero in `test()`'s else-body). Dearer to run, 5 bytes shorter, and the carry is scanned on every pass but run on one in ten: the whole counter is 2.6% cheaper ("Cheaper"; 2.7% for 255 lines). Branch `search/counter-carry` (commit 07776ac), specs `tools/search/specs/search_counter_carry{,_255}.py`.
+Resolved (15 Dec): merged into main at the user's go-ahead. With 16.1 the counter costs 282,320 x86 (was 289,947), measured after the merge.
 The kit cannot make this choice itself: it does not know how often code runs compared with how often it is scanned.
 
 ## 16.3: Inside a loop the kit picks `+` or `-` for a constant as if the code ran once [Open]
