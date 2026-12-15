@@ -9,7 +9,7 @@ tools/build.py --report     # build/disk.img from os/hi.py, with a cost report
 tools/qemu.py               # boot it in QEMU without a window and print the screen
 tools/build.py os/cranium.py -o cranium --report   # the OS, as build/cranium.img
 tools/qemu.py build/cranium.img --keys h,e,l,p,ret,esc    # boot it and type "help", Enter, Esc
-python3 -m unittest         # all tests (about a minute)
+python3 -m unittest         # all tests (about two minutes)
 ```
 
 Needs `nasm`, `qemu-system-i386`, `python3` and a C compiler.

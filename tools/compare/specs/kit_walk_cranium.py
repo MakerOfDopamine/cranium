@@ -17,4 +17,6 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    # pinned to the kit change itself: os/cranium.py has grown since into a shell that waits
+    # for keys, so the file on disk is no longer the program this compared
+    return compare.at_commit("ee15c40", "os/cranium.py")

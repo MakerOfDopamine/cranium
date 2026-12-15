@@ -177,7 +177,7 @@ The simulator's `,` has one queue of bytes per port (`--in PORT:HEX`, or `Sim(in
 
 **Tests:** simulator: build with a countdown of 1, 2, 3 and check the colour cell holds the 1st, 2nd, 3rd byte fed. Feed idle `0x1C` bytes too. QEMU: send 8 keys, wait for the halt, check the cell holds the last key's release code.
 
-**Cost:** 354 x86 per idle poll (measured on the prototype's wait loop). Main loop about 400 bytes (estimate).
+**Cost:** 354 x86 per idle poll (measured on the prototype's wait loop; corrected 16 Dec: 707). Main loop about 400 bytes (estimate).
 
 **Done when:** tests pass in both, and the QEMU test is reliable over several runs. Left out: knowing which key it was.
 
@@ -305,7 +305,7 @@ The hot code is the main loop of milestones 4 to 6. In order of likely gain:
 
 1. **The scancode switch** (2.5 KB, scanned on every key byte, each case run rarely). Try: the order of cases; the cursor glyph (another start value changes every case's `+` run); digits as one case with arithmetic (digits 1–9 are scancodes 2–10 in order); dropping the release codes before the switch. Compare whole programs over a fixed set of typed lines.
 2. **Reply text** (most of the main loop's bytes in milestone 6). It is rarely run and always scanned, which is `tools/search`'s "L = 100" case: shorter code wins even if it runs slower. Multiply loops for characters, or building text from neighbouring cells, may beat straight `+` runs here (ISSUES 16.3 is the same effect).
-3. **The wait loop** (run most often). 354 x86 per poll, most of it the 28 `-`. Small enough for `tools/search` to enumerate.
+3. **The wait loop** (run most often). 354 x86 per poll (corrected 16 Dec: 707), most of it the 28 `-`. Small enough for `tools/search` to enumerate.
 4. **The trip to the cursor and back** (159 `<`, two scans). Compare against a scan from the right, or the input row placed elsewhere.
 5. **The clear-screen loop** (3 million x86, once). `[<[-]>>>]` against a version that knows blanks are `0x20`.
 6. **The walk to the screen** is still 96% of boot (ISSUES 3.2.1 is waiting for you).
