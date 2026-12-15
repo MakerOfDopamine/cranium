@@ -41,7 +41,10 @@ The cursor is not a number but a place: the first colour cell on row 24 that is 
 after the cursor's, and a scan finds it. Every pass of the main loop waits at home for a key,
 goes to row 24's start (a fixed 159 cells), scans to the cursor, reads the key into the cursor's
 colour cell (c+1; the station is c+1, c+2, c+3), handles it there, and scans on to home (the
-first zero character cell after the cursor is home's pad). Around the cursor's character cell c:
+first zero character cell after the cursor is home's pad). That is the inner of two loops: Enter
+and Esc end it, and the outer loop runs the line (after Enter) and starts it again. Every byte of
+a loop is scanned by its `]` on every pass, so keeping the command code out of the inner loop
+makes a key byte about three times cheaper. Around the cursor's character cell c:
 
     c-2   the character before the cursor (or the zero in column 1: the line is empty)
     c     the cursor '_'               c+1  its colour: the key is read here
@@ -185,7 +188,8 @@ def build(probe=None):
     debug = p.station(HOME + 8, 0xE9, "debug")
     serial = p.station(HOME + 12, 0x3F8, "com1")    # the first serial port (not set up: QEMU
                                                     # takes bytes without; real hardware may not)
-    count = p.cell(HOME + 11, "keys to go")
+    count = p.cell(HOME + 11, "keys to go")         # the key probe's
+    typing = p.cell(HOME + 11, "typing")            # the shell's: the inner loop runs while this is not 0
 
     @p.routine
     def to_screen():
@@ -298,9 +302,11 @@ def build(probe=None):
         return case
 
     def at_home(cell):
-        """A case that must change a home cell: scan there, add 1, scan back."""
+        """A case that leaves the key loop (Enter, Esc): scan home, end the inner loop and
+        change a home cell (`entered` +1, `alive` -1), scan back."""
         def case():
             to_home()
+            p.add(typing, -1)
             p.add(cell, 1 if cell != alive else -1)
             p.goto(colour[24, 0])
             p.scan(2, lands_at=cur + 1)             # the cursor's colour is 0 inside a case
@@ -537,12 +543,17 @@ def build(probe=None):
 
     @p.routine
     def main_loop():
+        """Two loops: the inner one handles key bytes until Enter or Esc ends it; the outer one
+        runs the line after Enter. So a key byte's `]` scans back over the key code only, and
+        the command code (most of the program) is scanned only once per Enter."""
         p.set(alive, 1)
         with p.loop(alive):
-            wait_key()
-            to_cursor()
-            key()
-            to_home()
+            p.set(typing, 1)
+            with p.loop(typing):
+                wait_key()
+                to_cursor()
+                key()
+                to_home()
             with p.when(entered):
                 run_line()
 
