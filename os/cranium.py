@@ -218,9 +218,12 @@ def build(probe=None):
     def clear_screen():
         """Every character cell after the title becomes 0, which shows as a blank. Colours stay
         0x07. Walks right along the colour cells, so it must have the zero at `end` ahead of it:
-        leftwards it would reach memory that ignores writes, and never stop."""
+        leftwards it would reach memory that ignores writes, and never stop. Nearly every
+        character is a blank (0x20) at boot, so 0x20 is taken off first: then [-] finds 0 and
+        runs no pass, where it would run 32 (tools/compare/specs/os_clear.py)."""
         p.goto(colour[0, len(TITLE)])
         with p.walk(2, lands_at=end, writes=[(SCREEN, HOME)]) as at:
+            p.add(at - 1, -0x20)
             p.clear(at - 1)
 
     @p.routine
