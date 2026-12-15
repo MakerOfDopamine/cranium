@@ -63,6 +63,22 @@ class Hi(unittest.TestCase):
             self.assertEqual(bytes(r["peek"][0]), q.mem[0xB8000:0xB8000 + 4000])
             self.assertTrue(q.screen_text()[0].startswith("SeaBIOS"), "the BIOS text is left alone")
 
+    def test_side_files_belong_to_their_program(self):
+        import hashlib
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            build.build_image(self.prog.code(), "x", outdir=tmp, listing=self.prog.listing())
+            build.write_profile(self.prog, os.path.join(tmp, "x.prof.json"))
+            sha = hashlib.sha1(self.prog.code()).hexdigest()
+            for ext in (".lst.json", ".prof.json"):
+                with open(os.path.join(tmp, "x" + ext)) as f:
+                    self.assertEqual(json.load(f)["program_sha1"], sha)
+            with open(os.path.join(tmp, "x.prof.json")) as f:
+                prof = json.load(f)
+            self.assertEqual(sum(c for _, _, c in prof["profile"]), prof["x86"])
+            build.build_image(b"+", "x", outdir=tmp)          # a raw program under the same name
+            self.assertFalse(os.path.exists(os.path.join(tmp, "x.lst.json")))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "x.prof.json")))
 
 class Examples(unittest.TestCase):
     def test_hello_port(self):

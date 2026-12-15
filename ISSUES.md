@@ -92,7 +92,7 @@ Low priority. The button is disabled once the CPU has been seen at 0x7C00, but t
 
 # 8: Decisions made in the assembly viewer while the user was away need review [Open]
 
-`tools/viewer/OPEN-QUESTIONS.md` lists the choices made during the overnight review rounds (protected-mode address display, one Start/Reset button, NASM-style text, unnamed memory shown as bytes, memory above 1 MiB, and others). Each says what was picked; the user should confirm or change them. Its second part lists the decisions made while building the first prototype of the brainfuck view (15 Dec), including that the viewer still running on port 8765 since before that work needs a restart to show it.
+`tools/viewer/OPEN-QUESTIONS.md` lists the choices made during the overnight review rounds (protected-mode address display, one Start/Reset button, NASM-style text, unnamed memory shown as bytes, memory above 1 MiB, and others). Each says what was picked; the user should confirm or change them. Its later parts list the decisions made while building the first prototype of the brainfuck view (15 Dec, overnight) and the brainfuck page that replaced it (15 Dec, afternoon: items 16-26).
 
 # 9: The viewer's own repo tracks `nohup.out`, a server log [Open]
 
@@ -109,3 +109,11 @@ Resolved (15 Dec): "run to here" and the brainfuck page's coarse steps now put a
 A comment byte costs 19 x86 instructions every time the instruction pointer passes it (more than any `+ - < >`), so the build emits bare brainfuck. The names are in a side file next to the image, `build/<name>.lst.json`: which routine each program byte belongs to, where the head should be at each byte, and the cell values the code relies on. The viewer's brainfuck view does not read it, so there the program is an unlabelled stream of `+-<>[]`. Teaching the viewer to show routine names (and to flag a head that is not where the side file says) would make it far more useful for debugging.
 
 Resolved (15 Dec): the side file now also records the program line (and kit operation) behind every byte and the names of the cells the code uses, and the viewer's brainfuck page (`tools/viewer/static/bf.html`) lays the program out by routine and statement with those names, and flags a head that is not where the side file expects it.
+
+# 12: The viewer's brainfuck page shows port output only from the simulated run [Open]
+
+"What it has done" shows the screen and the kit's named cells live, but the bytes the program sends with `.` (and reads with `,`) only as the simulator's run recorded them at build time, not as the machine does them. A live log needs the viewer to stop at the interpreter's `out`/`in` instructions (a breakpoint there, read DX and AL, go on), which costs a stop per port access.
+
+# 13: The viewer has no automated tests [Open]
+
+Low priority. The kit, simulator and build tool have tests; `tools/viewer/` is checked only by hand and by review rounds. Its stale side-file check, the brainfuck page's sections and step targets, and the watchpoint run-to are not covered.
