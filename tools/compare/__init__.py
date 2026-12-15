@@ -15,6 +15,8 @@ A comparison is a Python file (a "spec") with:
     OBSERVE = [(address, length), ...]     # the cells that must end up the same
     CASES = [{"name": "...", "cells": {address: value}}, ...]   # optional; default: one run from boot
     INPUTS = {port: bytes}                 # optional: what ',' reads
+                                           # (a case may add "inputs": {port: bytes} of its own,
+                                           # for programs that read keys: one case per script)
     KIND = "snippet"                       # optional: also work out the cost inside a loop
     HEAD = False                           # optional: allow the head to end in different places
     MAX_X86 = 2_000_000                    # optional: stop a run after this many x86 instructions
@@ -166,8 +168,14 @@ def compare(spec):
             "head": True, "max_x86": None, "spec_file": None, **spec}
     cases = spec["cases"] or [{}]
     built = {s: as_built(spec[s]()) for s in SIDES}
-    runs = {s: Sim(b.code, meta=b.meta, peek=spec["observe"], inputs=spec["inputs"], max_x86=spec["max_x86"])
-            .run_many([c.get("cells") or {} for c in cases]) for s, b in built.items()}
+    def run_side(b):
+        if not any(c.get("inputs") for c in cases):
+            return Sim(b.code, meta=b.meta, peek=spec["observe"], inputs=spec["inputs"], max_x86=spec["max_x86"]) \
+                .run_many([c.get("cells") or {} for c in cases])
+        # a case with its own inputs: one simulator run per case, same inputs for both sides
+        return [Sim(b.code, meta=b.meta, peek=spec["observe"], inputs={**spec["inputs"], **(c.get("inputs") or {})},
+                    max_x86=spec["max_x86"]).run(c.get("cells") or {}) for c in cases]
+    runs = {s: run_side(b) for s, b in built.items()}
     names = [_case_name(c, i) for i, c in enumerate(cases)]
 
     # 1. Do they do the same job? Nothing about cost is worked out until this passes.

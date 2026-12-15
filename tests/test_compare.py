@@ -53,6 +53,17 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(r["n_differences"], 1)
         self.assertTrue(r["differences"][0].startswith("200: cell 0x17E01 ends as 1 in the original and 0"))
 
+    def test_a_case_may_bring_its_own_inputs(self):
+        # ',' reads the port given by the two cells after the head; here port 0 (zero RAM)
+        cases = [{"name": "five", "inputs": {0: bytes([5])}}, {"name": "two", "inputs": {0: bytes([2])}}]
+        r = compare.compare(spec(",", ",[>+<-]>[<+>-]<", cases=cases, observe=[(START, 1)]))
+        self.assertTrue(r["equivalent"])
+        self.assertEqual([c["name"] for c in r["cases"]], ["five", "two"])
+        self.assertGreater(r["cases"][0]["candidate"][0], r["cases"][1]["candidate"][0])
+        r = compare.compare(spec(",", ",+", cases=cases, observe=[(START, 1)]))
+        self.assertFalse(r["equivalent"])
+        self.assertIn("five: cell 0x17E00 ends as 5 in the original and 6", r["differences"][0])
+
     def test_scratch_cells_outside_observe_may_differ(self):
         r = compare.compare(spec("+++", ">>+<<+++", observe=[(START, 1)]))
         self.assertTrue(r["equivalent"])

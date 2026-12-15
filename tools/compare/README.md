@@ -49,6 +49,7 @@ Decide the cases (`CASES`) before running the candidate, and keep them when the 
 
 - Where the input is one cell, run all 256 values. For two cells, all 65,536 pairs is feasible.
 - Where that is not possible, say in the spec which inputs were chosen and why.
+- For a program that reads ports (keys), a case may carry its own `inputs` (`{"name": ..., "inputs": {port: bytes}}`): one case per script, run on both versions alike. `specs/os_cases.py` holds the OS's scripts, fixed before any candidate.
 - Every case counts once in the total. That is an assumption: if in real use the cell nearly always holds a small number, a total over all 256 values misleads. Either choose cases that match real use and say so, or report the split and let the reader decide. The `clear` example shows this: its total says "4.7% cheaper", but the candidate is far dearer for small values.
 
 ### 4. Show everything
