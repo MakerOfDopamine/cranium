@@ -60,14 +60,26 @@ None of these is on main. Each branch is on top of main, and its specs name the 
 - *a. The shape the search found*, with the then-body on cell+1 as before. Same bytes, 2 x86 cheaper when the tested cell is zero, never dearer. On its own it gives the 2-x86 results below; monus barely changes, because the kit still emits the `>` to cell+1 and monus's then-body moves straight back.
 - *b. A change made by hand*: the then-body starts on the tested cell. The kit emits every move itself, so for bodies made of kit operations this only drops moves that cancel (monus's `><`); the monus family above finds the same 23-byte monus by removing those moves. It is a contract change: a then-body written with `raw()` that assumes the head on cell+1 would break. No program has such a body.
 
+Commit a (dd6e3a1), original de18db5 (main):
+
 | Spec | Verdict (quoted) |
 |---|---|
-| `search_test_both.py` | The candidate is cheaper: 6.6% fewer x86 instructions summed over 256 cases, and never dearer. (181 → 169 per case; 22 → 20 bytes) |
+| `search_test_both.py` | The candidate is cheaper: 6.6% fewer x86 instructions summed over 256 cases, and never dearer. (181 → 169 per case, 22 → 20 bytes: with spare marked last, the then-body's moves run on to it instead of back) |
 | `search_test_else.py` | The candidate is cheaper: 0.0% fewer x86 instructions summed over 256 cases, and never dearer. (2 x86 less on 1 case) |
 | `search_dec_test.py` | The candidate is cheaper: 0.0% fewer x86 instructions summed over 256 cases, and never dearer. (2 x86 less on 1 case) |
-| `search_monus.py` | The candidate is cheaper: 6.8% fewer x86 instructions summed over 65536 cases, and never dearer. (25 → 23 bytes) |
+| `search_monus.py` | The candidate is cheaper: 0.2% fewer x86 instructions summed over 65536 cases, and never dearer. |
 | `search_counter_test.py` | The candidate is cheaper: 0.0% fewer x86 instructions, and never dearer. (289,947 → 289,921: 26 x86) |
 | `search_hi_test.py` | Nothing was compared: the two versions are the same program, byte for byte. |
+
+Commit b (6b4531b), original dd6e3a1 (commit a):
+
+| Spec | Verdict (quoted) |
+|---|---|
+| `search_monus.py` | The candidate is cheaper: 6.6% fewer x86 instructions summed over 65536 cases, and never dearer. (25 → 23 bytes; together with a, 6.8% against main) |
+| `search_test_both.py` | Nothing was compared: the two versions are the same program, byte for byte. |
+| `search_counter_test.py` | Nothing was compared: the two versions are the same program, byte for byte. |
+
+No program uses monus yet, so its 6.8% is a snippet number.
 
 **2. The counter's carry as a loop** (branch `search/counter-carry`, commit 07776ac, original b3069ad). This is a change to `examples/counter.py`, not to the kit. The kit cannot make this choice itself, because it does not know how often a piece of code runs compared with how often it is scanned.
 
@@ -84,13 +96,22 @@ None of these is on main. Each branch is on top of main, and its specs name the 
 
 Also checked: `tests/test_programs.py` on the branch boots it in QEMU and runs it in the simulator from QEMU's own memory, and both pass. `tools/qemu.py build/search_hi_walk.img` shows "Hi" on row 9. It is the same walk as before with other numbers, and its 3.4% costs 220 bytes, which takes "Hi" to 2,387 of the 2,400 the test allows. It tests no cell in the BIOS data at `0x9FC00–0x9FFFF` (it steps from `0x9FB2D` to `0xA0391`; the stride of 512 tests two cells there), so it relies only on zero RAM, the gap reading `0xFF` and colour bytes holding `0x07`, which ISSUES 3.2 records.
 
+### Snippet specs on main (run at de18db5)
+
+| Spec | Verdict (quoted) | Notes |
+|---|---|---|
+| `search_carry.py` | The candidate is dearer: 82.0% more x86 instructions summed over 256 cases, and never cheaper. | 32 → 27 bytes; worked out inside one loop: 428 → 643 per pass. It pays only where it is scanned far more often than run (the counter, above). |
+| `search_direction.py` | The candidate is dearer: 1.2% more x86 instructions summed over 256 cases, and never cheaper. | worked out inside one loop: 1,960 → 1,856 per pass (−5.3%) |
+| `search_copy_up.py` | Mixed: the candidate is cheaper in total (1.9% summed over 65536 cases), cheaper on 33280 cases, dearer on 32000, equal on 256. | dearer where src is small, the common case for real data (ISSUES 15.1) |
+| `search_clear_peel.py` | Mixed: the candidate is cheaper in total (4.8% summed over 256 cases), cheaper on 131 cases, dearer on 125, equal on 0. | dearer for values below 128 (ISSUES 15.1) |
+
 ### Whole-program effect
 
 | Program | Now | Best found | Change | How sure |
 |---|---|---|---|---|
 | "Hi" | 6,870,094 | 6,638,894 (walk branch) | −3.4% | verified (spec, QEMU boot) |
 | "Hi", kit changes alone | 6,870,094 | 6,870,094 | none: "Hi" uses no test() | verified (`search_hi_test.py`) |
-| counter | 289,947 | 289,921 (test() branch) | −26 x86 | verified |
+| counter | 289,947 | 289,921 (test() branch, commit a; b changes nothing here) | −26 x86 | verified |
 | counter | 289,947 | 282,346 (carry branch) | −2.6% | verified |
 | counter, both branches | 289,947 | about 282,320 | about −2.6% | estimate: the two changes touch different bytes and should add up; not run |
 
@@ -101,7 +122,7 @@ Also checked: `tests/test_programs.py` on the branch boots it in QEMU and runs i
 
 ### Conclusion
 
-The kit's building blocks are close to the cheapest brainfuck there is for their contracts, and the gain is small. Clear, drain, copy, `when` and constants are already optimal among never-dearer code. Clear, copy and `when` do have cheaper-in-total versions that count up instead of down, but they are dearer on about half the inputs (ISSUES 15.1). The one real kit gain is `test()`: never dearer, and 6.8% for monus, but 26 x86 for the counter. The larger gains came from where code sits rather than what a block emits: a carry that is scanned more often than it runs (2.6% of the counter), and the walk's stride (3.4% of "Hi"). Most of what is left is bracket scanning, which only a change to the interpreter can remove (ISSUES 1.2.1, the user's decision).
+The kit's building blocks are close to the cheapest brainfuck there is for their contracts, and the gain is small. Clear, drain, copy, `when` and constants are already optimal among never-dearer code. Clear, copy and `when` do have cheaper-in-total versions that count up instead of down, but they are dearer on about half the inputs (ISSUES 15.1). The one real kit gain is `test()`: the searched shape is never dearer, but worth 26 x86 to the counter; monus gains 6.8%, most of it from a hand change the search pointed to (then-body on the tested cell). The larger gains came from where code sits rather than what a block emits: a carry that is scanned more often than it runs (2.6% of the counter), and the walk's stride (3.4% of "Hi"). Most of what is left is bracket scanning, which only a change to the interpreter can remove (ISSUES 1.2.1, the user's decision).
 
 ## Files
 

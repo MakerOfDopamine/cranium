@@ -141,7 +141,7 @@ A `tools/compare` spec cannot say that some inputs are more common than others. 
 
 ## 16.1: `test()` has a shape that is never dearer [Open]
 
-The search found `[ > then > + < ] > - [ + else > ]` instead of `>+< [ > - then ] > [ - else > ]`: same bytes, 2 x86 cheaper when the cell is zero, never dearer; 26 x86 of the counter's 289,947. Separately, by hand: starting the then-body on the tested cell instead of cell+1 drops moves that cancel, which makes `monus` 6.8% cheaper and 2 bytes shorter (never dearer, all 65,536 pairs; the search's monus family reaches the same code by removing those moves). That is a change to `test()`'s contract that a `raw()` then-body could notice. Branch `search/test-shape`, two commits, specs `tools/search/specs/search_{test_both,test_else,dec_test,monus,counter_test,hi_test}.py`. Waiting for the user's go-ahead.
+The search found `[ > then > + < ] > - [ + else > ]` instead of `>+< [ > - then ] > [ - else > ]`: same bytes, 2 x86 cheaper when the cell is zero, never dearer; 26 x86 of the counter's 289,947. Separately, by hand: starting the then-body on the tested cell instead of cell+1 drops moves that cancel, which makes `monus` 6.8% cheaper and 2 bytes shorter (never dearer, all 65,536 pairs; the search's monus family reaches the same code by removing those moves). That is a change to `test()`'s contract that a `raw()` then-body could notice. Branch `search/test-shape`, two commits (dd6e3a1 the shape, 6b4531b the then-body), specs `tools/search/specs/search_{test_both,test_else,dec_test,monus,counter_test,hi_test}.py`. Waiting for the user's go-ahead.
 
 ## 16.2: The counter's carry is cheaper as a loop on the test's flag [Open]
 
