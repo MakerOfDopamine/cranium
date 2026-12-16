@@ -127,9 +127,11 @@ class KeyProbe(ScreenCase):
 
     def test_costs(self):
         one = run(cranium.build(probe=1), inputs=cranium.key_inputs([0x1E]), mem=None)
-        idle = run(cranium.build(probe=1), inputs=cranium.key_inputs([0x1E], idle=100), mem=None)
+        idle1 = run(cranium.build(probe=1), inputs=cranium.key_inputs([0x1E], idle=1), mem=None)
+        idle = run(cranium.build(probe=1), inputs=cranium.key_inputs([0x1E], idle=101), mem=None)
         two = run(cranium.build(probe=2), inputs=cranium.key_inputs([0x1E, 0x9E]), mem=None)
-        self.assertEqual((idle["x86"] - one["x86"]) / 100, 707, "x86 per idle poll")
+        # the exact wait (ISSUES 19.1): the first idle poll also enters the loop, so count from one
+        self.assertEqual((idle["x86"] - idle1["x86"]) / 100, 516, "x86 per idle poll")
         self.assertLess(one["x86"], 10_500_000, "boot to the first key")
         self.assertLess(two["x86"] - one["x86"], 5000, "x86 per key byte")
 
@@ -183,9 +185,10 @@ class Echo(ScreenCase):
         esc = typing("\x1b", mem=None)
         one = typing("a\x1b", mem=None)
         two = typing("am\x1b", mem=None)
-        idle = typing("a\x1b", idle=50, mem=None)
+        idle1 = typing("a\x1b", idle=1, mem=None)
+        idle = typing("a\x1b", idle=51, mem=None)
         # a press, its release and Esc are read (Esc halts before its release): 3 x 50 idle polls
-        self.assertEqual((idle["x86"] - one["x86"]) / 150, 707, "x86 per idle poll")
+        self.assertEqual((idle["x86"] - idle1["x86"]) / 150, 516, "x86 per idle poll")
         self.assertLess(esc["x86"], 10_200_000, "boot, then Esc")
         # the main loop grows with each milestone, and every key pays to scan it
         self.assertLess(one["x86"] - esc["x86"], 300_000, "a letter: press and release")

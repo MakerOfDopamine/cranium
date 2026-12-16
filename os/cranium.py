@@ -245,7 +245,7 @@ def build(probe=None):
     pad = p.cell(HOME, "pad")                       # always 0: scans from the input row stop here
     end = p.cell(HOME + 1, "end")                   # always 0: the clearing walk stops here
     status = p.station(HOME + 2, 0x64, "status")    # keyboard status; also used for reboot
-    wait = p.cell(HOME + 5, "wait")
+    wait = p.cell(HOME + 5, "wait")                 # unused since the exact wait (ISSUES 19.1)
     alive = p.cell(HOME + 6, "alive")               # the main loop runs while this is not 0
     entered = p.cell(HOME + 7, "entered")           # Enter was pressed: run the line
     debug = p.station(HOME + 8, 0xE9, "debug")
@@ -343,13 +343,16 @@ def build(probe=None):
 
     @p.routine
     def wait_key():
-        """Poll the keyboard status until a byte waits. 707 x86 per poll that finds nothing."""
-        p.set(wait, 1)
-        with p.loop(wait):
+        """Poll the keyboard status until it reads exactly 0x1D: a byte waits (bit 0), with bit 3
+        set by the boot's commands (keyboard_commands()) and the mouse port off. Any other value
+        keeps it polling (ISSUES 19.1): a controller that ignored the commands and idles at 0x14
+        would show 0x15 with a key, and the shell would wait for ever. 516 x86 per poll that
+        finds nothing (707 for the old wait, which left on any value but 0x1C)."""
+        p.inp(status)
+        p.add(status.data, -(IDLE + 1))
+        with p.loop(status.data):
             p.inp(status)
-            p.sub(status.data, IDLE)
-            with p.when(status.data):
-                p.add(wait, -1)
+            p.add(status.data, -(IDLE + 1))
 
     @p.routine
     def key_probe():
