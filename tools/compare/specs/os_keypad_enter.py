@@ -8,7 +8,7 @@ run; every other script of os_cases.py (CASES, WORD_SAME, WORD_CHANGED) is run.
 
     python3 tools/compare tools/compare/specs/os_keypad_enter.py
 
-Original: the commit before the change (ef3b99d). Candidate: the change's commit.
+Original: the commit before the change (ef3b99d). Candidate: the change's commit (5518134).
 """
 import os
 import sys
@@ -33,4 +33,5 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    # pinned to the change itself, so later changes to os/cranium.py do not alter this comparison
+    return compare.at_commit("5518134", "os/cranium.py")
