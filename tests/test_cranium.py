@@ -302,7 +302,9 @@ class Shell(ScreenCase):
     def test_halt(self):
         r = typing("halt\n")
         self.assertScreen(r, panel=panel("halted"))
-        self.assertEqual([o for o in r["out"] if o[0] != 0x3F8], [[DEBUG_PORT, b] for b in (cranium.TITLE + "\n").encode()])
+        self.assertEqual([o for o in r["out"] if o[0] != 0x3F8],
+                         [[0x64, 0xAE], [0x64, 0xA7]] + [[DEBUG_PORT, b] for b in (cranium.TITLE + "\n").encode()],
+                         "the keyboard controller's commands at boot (ISSUES 19), then the banner")
 
     def test_reboot_writes_0xfe_to_port_0x64(self):
         r = typing("reboot\n")

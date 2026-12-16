@@ -123,6 +123,7 @@ CLOCK = 72                    # row 23 column where hh:mm:ss starts
 MEM = 54                      # row 23 column where the memory size (4 hex digits) starts
 CMOS = 59                     # row 23 columns 59 to 66: the clock chip's working cells
 STRIDE = 4399                 # the walk to the screen: cells per step
+KBC_COMMANDS = (0xAE, 0xA7)    # to port 0x64 at boot: keyboard on, mouse port off
 IDLE = 0x1C                   # keyboard status with no byte waiting (measured in QEMU)
 CLOCK_MODES = (0x02, 0x03, 0x0A, 0x0B)   # clock register B values `time` trusts: BCD, 24-hour
 PROBE_KEYS = 16               # key bytes the probe shows before it halts
@@ -231,7 +232,7 @@ def match_plan(words):
 
 def BOOT_BYTES(p):
     """Bytes of the program before the main loop (run once), for size budgets."""
-    once = ("(top level)", "to_screen", "clear_home", "title", "clear_screen", "layout", "clock_station", "say")
+    once = ("(top level)", "to_screen", "clear_home", "keyboard_commands", "title", "clear_screen", "layout", "clock_station", "say")
     return sum(size for name, size, _ in p.routines() if name in once)
 
 
@@ -269,6 +270,24 @@ def build(probe=None):
         p.build_station(status)
         p.build_station(debug)
         p.build_station(serial)
+        keyboard_commands()
+
+    @p.routine
+    def keyboard_commands():
+        """Commands to the keyboard controller (port 0x64), before the first poll: 0xAE enables
+        the keyboard, 0xA7 disables the mouse port. On an 8042 a write to 0x64 sets status bit 3
+        ("the last write was a command"), so the idle status is 0x1C whatever the BIOS wrote last
+        (a BIOS that set the LEDs through port 0x60 leaves 0x14), and with the mouse off its
+        bytes (status 0x3D) cannot come. Measured in QEMU: 0x1C idle, 0x1D with a key waiting,
+        before and after the commands (QEMU's BIOS leaves bit 3 set). A real 8042 wants status
+        bit 1 (its input buffer full) clear before each write. There is no wait for it: at boot
+        the BIOS has finished with the controller, and a bit test costs a division in brainfuck
+        (a loop counting the status down). If a command were lost anyway, the keyboard and mouse
+        stay as the BIOS left them, and the idle status may be another value (ISSUES 19)."""
+        for cmd in KBC_COMMANDS:
+            p.set(status.data, cmd)
+            p.out(status)
+        p.set(status.data, 0)
 
     @p.routine
     def title():
