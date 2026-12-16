@@ -67,9 +67,10 @@ Of a key byte's cost (31,686 x86 for a press of `a`, measured at debcaec in the 
 
 Half of all key bytes are releases (`0x80` and up), and each counts down past every case to the default: 3,734 x86 more than a press of `a` (measured at debcaec: 35,420 against 31,686), most of it `key`. The roadmap suggested dropping releases before the switch. There is no cheap test for "128 or more" in brainfuck (a countdown costs about 20 x86 per unit). Reading port `0x60` twice (at home to filter, then at the cursor) would rely on the controller giving the same byte again, which QEMU does (`ROADMAP.md`, measured), but the simulator's port queue cannot model, so it could not be compared fairly. Not tried.
 
-##### 1.2.1.1.8: The replies still pay for the trip from row 24 to the panel in every command's code [Open]
+##### 1.2.1.1.8: The replies still pay for the trip from row 24 to the panel in every command's code [Resolved]
 
 `OPEN-QUESTIONS.md` 26. Since 1.2.1.1.1 this code is outside the key loop, so it no longer costs anything per letter; it costs only on Enter (the outer loop's `]` and the command switch skipping it: Enter on an empty line is 193,317 x86, of which `main_loop` 71,146 and `command` 39,912 are nearly all scanning). Moving a code number from row 24 to the panel with a `drain` costs about 56 + 22 per cell per unit (ISSUES 3.1), about 7,000 x86 per unit for the 324 cells, which eats much of the gain. Not tried.
+Tried and applied (17 Dec, 5bfbec2; the user said "test it"): the matched case leaves the reply's number in column 1's colour cell, one drain moves it to row 22 column 40 and one switch there writes the text. Spec `tools/compare/specs/os_reply_codes.py` (original cecb09c, the 38 key scripts): "Mixed", cheaper on 37, dearer only on `halt` by 9,351 (paid once, as the machine stops); 914 bytes fewer; Enter on an empty line 210,876 → 202,369 x86, `help` 363,535 → 360,508, `ver` 2,413 dearer. Figures in `OPEN-QUESTIONS.md` 26.
 
 ### 1.2.2: The head can overwrite the IVT, BIOS data and the interpreter itself [Resolved]
 

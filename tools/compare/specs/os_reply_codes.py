@@ -7,7 +7,7 @@ number) instead of by about 650 bytes of code per reply.
 
     python3 tools/compare tools/compare/specs/os_reply_codes.py
 
-Original: the commit before the change (cecb09c). Candidate: the change's commit.
+Original: the commit before the change (cecb09c). Candidate: the change's commit (5bfbec2).
 Cases: os_cases.py, all of CASES, WORD_SAME and WORD_CHANGED (fixed before this candidate).
 """
 import os
@@ -32,4 +32,5 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    # pinned to the change itself, so later changes to os/cranium.py do not alter this comparison
+    return compare.at_commit("5bfbec2", "os/cranium.py")
