@@ -10,7 +10,7 @@ switches can run, are first shifted down by 0x5F so their switches count from 0,
 
     python3 tools/compare tools/compare/specs/os_full_word.py
 
-Original: the commit before the change (04b9bc5). Candidate: the change's commit.
+Original: the commit before the change (04b9bc5). Candidate: the change's commit (b5d2326).
 """
 import os
 import sys
@@ -34,4 +34,5 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    # pinned to the change itself, so later changes to os/cranium.py do not alter this comparison
+    return compare.at_commit("b5d2326", "os/cranium.py")
