@@ -10,6 +10,7 @@ refuses further letters. Enter runs the line as a command and answers in the rep
     help     lists the commands         ver      shows the version
     clear    empties the panel          halt     stops the machine
     reboot   restarts it                time     shows the hardware clock's hh:mm:ss on row 23
+                                        ("?" if the clock chip is not in BCD, 24-hour mode)
     mem      shows the memory above 1 MB, in KB, in hex, on row 23 (columns 54-57)
     anything else answers "?"; an empty line empties the panel
 
@@ -92,7 +93,8 @@ data is column 59's colour cell (0 at rest), the port's low byte is column 60's 
 shown black on black because the port's high byte is column 60's colour, 0). Each byte is
 counted down into two digit cells on row 23: every unit adds 1 to the ones digit, and every 16
 units (a counter at column 62, with the colour cell beside it 0 for kit.test) take 16 off the
-ones and add 1 to the tens. The clock shows what it read; it does not tick.
+ones and add 1 to the tens. The clock shows what it read; it does not tick. Register B is read
+first: unless it says BCD and 24-hour mode, `time` answers "?" (ISSUES 24).
 
 Boot: the head walks to the screen as os/hi.py does, but in strides of 4399 (it lands on
 0xB8F8B, row 24 column 69's colour, near home), runs straight on to home and clears it, comes back to row 0 and writes the title, then
@@ -122,6 +124,7 @@ MEM = 54                      # row 23 column where the memory size (4 hex digit
 CMOS = 59                     # row 23 columns 59 to 66: the clock chip's working cells
 STRIDE = 4399                 # the walk to the screen: cells per step
 IDLE = 0x1C                   # keyboard status with no byte waiting (measured in QEMU)
+CLOCK_MODES = (0x02, 0x03, 0x0A, 0x0B)   # clock register B values `time` trusts: BCD, 24-hour
 PROBE_KEYS = 16               # key bytes the probe shows before it halts
 
 # Scancode set 1: press codes. A release is the press + 0x80.
@@ -163,8 +166,9 @@ def key_inputs(codes, idle=0):
 # What tools/build.py runs in the simulator for the profile and --report: commands typed with
 # idle polls between the key bytes, ending with "halt".
 SIM_INPUTS = {**key_inputs(scancodes("help\nver\ntime\nmem\nhello world 42\b\b43\n\nhalt\n"), idle=3),
-              0x71: bytes([0x12, 0x34, 0x56, 0x3C, 0x00])}   # the clock chip: hours, minutes, seconds
-                                                               # (BCD), memory high and low byte
+              0x71: bytes([0x02, 0x12, 0x34, 0x56, 0x3C, 0x00])}   # the clock chip: register B
+                                                     # (BCD, 24-hour), hours, minutes, seconds (BCD),
+                                                     # memory high and low byte
 
 
 def text_loop(values):
@@ -585,13 +589,28 @@ def build(probe=None):
 
     @p.routine
     def clock():
-        """hh:mm:ss on row 23 from the clock chip's registers 4, 2 and 0 (BCD)."""
+        """hh:mm:ss on row 23 from the clock chip's registers 4, 2 and 0 (BCD), if register B says
+        BCD and 24-hour mode; otherwise the reply is "?" (ISSUES 24). B is 0x02 under QEMU: bit 1
+        24-hour, bit 2 clear for BCD. Bits 0 (daylight saving) and 3 (square wave) do not change
+        the time's format and may be set; any of bits 4 to 7 (interrupts, "set" mode) also gives
+        "?", which is cautious: their values are just not tried. B is only read, never written."""
         p.assume(cmos.data, 0)
-        for reg, col in ((4, CLOCK), (2, CLOCK + 3), (0, CLOCK + 6)):
-            read_cmos(reg)
-            digits(screen[23, col], screen[23, col + 1], hexa=False)
-        for col in (CLOCK + 2, CLOCK + 5):
-            p.set(screen[23, col], ord(":"))
+        read_cmos(0x0B)
+        p.assume(count16, 0)
+
+        def show():
+            for reg, col in ((4, CLOCK), (2, CLOCK + 3), (0, CLOCK + 6)):
+                read_cmos(reg)
+                digits(screen[23, col], screen[23, col + 1], hexa=False)
+            for col in (CLOCK + 2, CLOCK + 5):
+                p.set(screen[23, col], ord(":"))
+        ok = count_lo                               # 0 at rest; `time` does not use it
+
+        p.assume(ok, 0)
+        p.switch(cmos.data, count16, {b: (lambda: p.add(ok, 1)) for b in CLOCK_MODES},
+                 default=lambda: p.add(code, 1))   # the reply's number: 1 is "?"
+        with p.when(ok):
+            show()
 
     @p.routine
     def memory():

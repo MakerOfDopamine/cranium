@@ -267,10 +267,10 @@ class Shell(ScreenCase):
         extension, the word with two neighbouring letters swapped, and the word with a space
         after it answer "?" and do nothing else: no reboot, no halt, no clock, no memory size."""
         words = ["help", "ver", "clear", "halt", "reboot", "time", "mem"]
-        regs = [0x12, 0x34, 0x56, 0x3C, 0x00]
+        regs = [0x02, 0x12, 0x34, 0x56]           # register B (BCD, 24-hour), then the time
         runs = {"help": dict(panel=panel(cranium.HELP)), "ver": dict(panel=panel(cranium.TITLE)),
                 "clear": {}, "halt": dict(panel=panel("halted")), "reboot": dict(status=0xFE),
-                "time": dict(clock="12:34:56"), "mem": dict(mem="1234")}
+                "time": dict(clock="12:34:56"), "mem": dict(mem="0212")}
         for word in words:
             with self.subTest(line=word):
                 r = clock_typing(word + "\n\x1b", regs, mem=None)
@@ -346,24 +346,35 @@ def clock_typing(text, clock, **kw):
 
 class Clock(ScreenCase):
     def test_time_shows_the_bcd_registers(self):
-        r = clock_typing("time\n\x1b", [0x12, 0x34, 0x56])
+        r = clock_typing("time\n\x1b", [0x02, 0x12, 0x34, 0x56])
         self.assertScreen(r, clock="12:34:56")
-        self.assertEqual([o for o in r["out"] if o[0] == 0x70], [[0x70, 4], [0x70, 2], [0x70, 0]])
+        self.assertEqual([o for o in r["out"] if o[0] == 0x70], [[0x70, 0x0B], [0x70, 4], [0x70, 2], [0x70, 0]])
+
+    def test_time_only_in_bcd_24_hour_mode(self):
+        """Register B (ISSUES 24): the time shows for 0x02, 0x03, 0x0A and 0x0B; for any other
+        value `time` answers "?" and reads nothing more. B is never written."""
+        for b in range(256):
+            with self.subTest(b=hex(b)):
+                r = clock_typing("time\n\x1b", [b, 0x12, 0x34, 0x56], mem=None)
+                ok = b in (0x02, 0x03, 0x0A, 0x0B)
+                self.assertScreen(r, **(dict(clock="12:34:56") if ok else dict(panel=NOT_A_COMMAND)))
+                self.assertEqual([o for o in r["out"] if o[0] in (0x70, 0x71)],
+                                 [[0x70, 0x0B]] + ([[0x70, 4], [0x70, 2], [0x70, 0]] if ok else []))
 
     def test_every_digit(self):
         for regs, text in [([0x00, 0x00, 0x00], "00:00:00"), ([0x23, 0x59, 0x59], "23:59:59"),
                            ([0x09, 0x10, 0x01], "09:10:01"), ([0x19, 0x48, 0x37], "19:48:37"),
                            ([0x20, 0x26, 0x15], "20:26:15")]:
             with self.subTest(text=text):
-                self.assertScreen(clock_typing("time\n\x1b", regs), clock=text)
+                self.assertScreen(clock_typing("time\n\x1b", [0x02] + regs), clock=text)
 
     def test_time_again_and_other_commands_after_it(self):
-        r = clock_typing("time\ntime\nver\nab\x1b", [0x23, 0x59, 0x09, 0x00, 0x01, 0x02])
+        r = clock_typing("time\ntime\nver\nab\x1b", [0x02, 0x23, 0x59, 0x09, 0x02, 0x00, 0x01, 0x02])
         self.assertScreen(r, clock="00:01:02", line="ab", panel=panel(cranium.TITLE))
 
     def test_costs(self):
-        t = clock_typing("time\x1b", [0x23, 0x59, 0x59], mem=None)
-        tn = clock_typing("time\n\x1b", [0x23, 0x59, 0x59], mem=None)
+        t = clock_typing("time\x1b", [0x02, 0x23, 0x59, 0x59], mem=None)
+        tn = clock_typing("time\n\x1b", [0x02, 0x23, 0x59, 0x59], mem=None)
         self.assertLess(tn["x86"] - t["x86"], 1_000_000, "Enter with time, 23:59:59")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
@@ -391,7 +402,7 @@ class MemoryAndSerial(ScreenCase):
             self.assertEqual(got, f"{b:02X}{b ^ 0xFF:02X}")
 
     def test_mem_then_time_then_another_command(self):
-        r = clock_typing("mem\ntime\nver\nmem\nx\x1b", [0xFF, 0xFE, 0x01, 0x02, 0x03, 0x7C, 0x00])
+        r = clock_typing("mem\ntime\nver\nmem\nx\x1b", [0xFF, 0xFE, 0x02, 0x01, 0x02, 0x03, 0x7C, 0x00])
         self.assertScreen(r, mem="7C00", clock="01:02:03", line="x")
 
     def test_the_banner_goes_to_the_serial_port_too(self):
@@ -479,7 +490,7 @@ class OddSequences(ScreenCase):
         # the clock chip's bytes are BCD in 24-hour mode under QEMU. Anything else (binary mode,
         # 12-hour mode's PM bit) shows each nibble as '0' + nibble: 0x92 is "92", 0x3C is "3<"
         for b in range(256):
-            r = clock_typing("time\n\x1b", [b, b, b], mem=None)
+            r = clock_typing("time\n\x1b", [0x02, b, b, b], mem=None)
             got = bytes(r["peek"][0][23 * 160 + 2 * cranium.CLOCK:23 * 160 + 2 * cranium.CLOCK + 16:2]).decode("latin-1")
             d = chr(48 + b // 16) + chr(48 + b % 16)
             self.assertEqual(got, f"{d}:{d}:{d}")
@@ -509,9 +520,11 @@ class Model(ScreenCase):
                 break
             elif b == cranium.ENTER:
                 reply = None                        # a command is its whole word, nothing more
-                if line == "time":
-                    clock = "{:02x}:{:02x}:{:02x}".format(*regs[:3])
-                    regs = regs[3:]
+                if line == "time" and regs[0] in (0x02, 0x03, 0x0A, 0x0B):    # register B
+                    clock = "{:02x}:{:02x}:{:02x}".format(*regs[1:4])
+                    regs = regs[4:]
+                elif line == "time":
+                    reply, regs = "?", regs[1:]
                 elif line == "mem":
                     mem = "{:02X}{:02X}".format(*regs[:2])
                     regs = regs[2:]
@@ -552,7 +565,8 @@ class Model(ScreenCase):
             if codes[-1] == cranium.EXTENDED:
                 codes.append(0x48)
             codes.append(cranium.ESC)
-            regs = [int(f"{rng.randrange(n):02d}", 16) for _ in range(10) for n in (24, 60, 60)]
+            regs = [r for _ in range(10) for r in [rng.choice([0x02, 0x02, 0x03, 0x0A, 0x0B, 0x00, 0x06, 0x12, 0x82])] +
+                    [int(f"{rng.randrange(n):02d}", 16) for n in (24, 60, 60)]]
             inputs = cranium.key_inputs(codes, idle=rng.randint(0, 2))
             inputs[0x71] = bytes(regs)
             with self.subTest(seed=seed, codes=bytes(codes).hex(" ")):
