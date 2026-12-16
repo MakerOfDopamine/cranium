@@ -213,8 +213,7 @@ class MatchPlan:
 
 
 OFFSET = CURSOR     # the cursor becomes 0, letters 2 to 27; the 0x60 after the cursor becomes 1
-REPLY_COL = 40      # row 22 column the reply's number is moved to: past every reply's text and its
-                    # loop counter, and near them (os_reply_codes.py)
+REPLY_GAP = 5       # the reply's number goes this many columns past the longest reply (os_reply_codes.py)
 MATCH_MIN = 3       # switches a column needs to be shifted (match_plan())
 
 
@@ -642,23 +641,31 @@ def build(probe=None):
         pass
 
     # The commands: a line runs one only if it is exactly its word (no trailing space). Adding a
-    # command is one entry here: (its reply on the panel or None, what else it does or None).
+    # command is one entry here: (its reply on the panel or None, what else it does or None),
+    # and its word in HELP, which the build checks.
     # node() builds the switches from this table. "" is the empty line.
     commands = {
         "": (None, None),                           # an empty line: the panel is wiped already
         "help": (HELP, None),
         "ver": (TITLE, None),
         "clear": (None, None),                      # the panel is wiped already
-        "halt": ("halted", stop),
-        "reboot": (None, reboot),
         "time": (None, clock),
         "mem": (None, memory),
+        "halt": ("halted", stop),
+        "reboot": (None, reboot),
     }
     plan = match_plan(commands)
     # The reply's number: 0 none, 1 "?" (no command matched), then each reply in the table.
     replies = ["?"] + [r for r, _ in commands.values() if r is not None]
+    if HELP.split() != sorted(HELP.split(), key=list(commands).index) or set(HELP.split()) != set(commands) - {""}:
+        raise ValueError("HELP must list every command in `commands`, in the same order")
+    # past every reply's text and the loop counter reply() puts right after it (the switch's flag
+    # is the column before), and near them: column 40 for "help ver clear time mem halt reboot"
+    reply_col = max(len(r) for r in replies) + REPLY_GAP
+    if reply_col > 79:
+        raise ValueError("a reply is too long for one panel row")
     code = colour[24, 1]                            # 0x07 at rest; the reply's number while a line runs
-    panel_code = screen[PANEL + 2, REPLY_COL]       # the number, moved to the panel (0 after the wipe)
+    panel_code = screen[PANEL + 2, reply_col]       # the number, moved to the panel (0 after the wipe)
 
     def node(prefix):
         """The switch on the column after `prefix` (column 2 + len(prefix)), with the column
@@ -697,8 +704,8 @@ def build(probe=None):
         p.forget(code)
         p.drain(code, panel_code)
         p.add(code, 0x07)
-        p.assume(screen[PANEL + 2, REPLY_COL - 1], 0)
-        p.switch(panel_code, screen[PANEL + 2, REPLY_COL - 1],
+        p.assume(screen[PANEL + 2, reply_col - 1], 0)
+        p.switch(panel_code, screen[PANEL + 2, reply_col - 1],
                  {i: (lambda t=t: reply(2, t)) if i else nothing for i, t in enumerate([None] + replies)})
         for col in sorted(plan.offsets):
             p.add(screen[24, col], plan.offsets[col])

@@ -31,7 +31,7 @@ NAME = "os_wait"
 WHAT = ("os/cranium.py booted in the simulator (its own start memory) and typed at: both may "
         "assume only what the boot leaves; the screen, home and port output must end the same")
 OBSERVE = os_cases.OBSERVE
-CASES = os_cases.CASES + os_cases.WORD_SAME + os_cases.WORD_CHANGED
+CASES = os_cases.CASES + os_cases.WORD_SAME + os_cases.WORD_CHANGED + os_cases.CLOCK_B   # CLOCK_B added after the first run
 MAX_X86 = 100_000_000
 
 

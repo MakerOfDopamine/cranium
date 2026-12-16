@@ -67,8 +67,10 @@ CASES = [
           clock=[0x12, 0x34, 0x56, 0x3C, 0x00]),
 ]
 
-# Added 17 Dec, before the full-word matcher was built (OPEN-QUESTIONS 31), and not to be changed
-# to suit a result. WORD_CHANGED: lines that run a command under first-letter matching and answer
+# Added 17 Dec for the full-word matcher (OPEN-QUESTIONS 31), and not to be changed to suit a
+# result. The lines were chosen before the candidate was built; after a first run of it, the list
+# was split into these two (by the rule below, not by the costs) and "hq", the clock inputs of
+# "memo" and "ti", and "reboot alone" were added. WORD_CHANGED: lines that run a command under first-letter matching and answer
 # "?" under full-word matching, so a comparison of the two rules must call them different (the
 # verdict is "Not comparable" on them by design). WORD_SAME: lines both rules treat alike, where
 # the cost of the change can be read; CASES above are all of that kind too.
@@ -90,4 +92,17 @@ WORD_SAME = [
     typed("time, Enter, 12:34:56", "time\n\x1b", clock=[0x12, 0x34, 0x56]),
     typed("every command", "help\nver\nclear\ntime\nmem\nhalt\n", clock=[1, 2, 3, 4, 5]),
     typed("reboot alone", "reboot\n"),
+]
+
+# Added 17 Dec after ISSUES 24 (b5d2326 on), when `time` began to read the clock chip's register B
+# first: in the scripts above, the first byte on port 0x71 is now taken as register B, and none of
+# them is a value `time` trusts, so they answer "?" and no longer run the clock's code. These
+# give B first (0x02, as QEMU's chip). Added after the candidates of os_keypad_enter.py and
+# os_wait.py were built; both specs were re-run with them.
+CLOCK_B = [
+    typed("time, Enter, B 0x02, 23:59:59", "time\n\x1b", clock=[0x02, 0x23, 0x59, 0x59]),
+    typed("every command, B 0x02", "help\nver\nclear\ntime\nmem\nhalt\n", clock=[0x02, 1, 2, 3, 4, 5]),
+    typed("session, B 0x02", "help\nver\ntime\nmem\nhello world 42\b\b43\n\nhalt\n", idle=3,
+          clock=[0x02, 0x12, 0x34, 0x56, 0x3C, 0x00]),
+    typed("time, Enter, B 0x06 (binary mode)", "time\n\x1b", clock=[0x06, 0x23, 0x59, 0x59]),
 ]

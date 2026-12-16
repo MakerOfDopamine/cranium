@@ -23,8 +23,8 @@ NAME = "os_keypad_enter"
 WHAT = ("os/cranium.py booted in the simulator (its own start memory) and typed at: both may "
         "assume only what the boot leaves; the screen, home and port output must end the same")
 OBSERVE = os_cases.OBSERVE
-CASES = [c for c in os_cases.CASES + os_cases.WORD_SAME + os_cases.WORD_CHANGED
-         if c["name"] != "media keys and keypad Enter"]
+CASES = [c for c in os_cases.CASES + os_cases.WORD_SAME + os_cases.WORD_CHANGED + os_cases.CLOCK_B
+         if c["name"] != "media keys and keypad Enter"]     # CLOCK_B added after the first run
 MAX_X86 = 100_000_000
 
 

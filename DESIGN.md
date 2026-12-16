@@ -80,6 +80,8 @@ So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 u
 
 Every cell of row 24 after the cursor holds character `0x60` and colour 0 (black on black, so nothing shows). So the cursor's colour cell and the two cells after it are always a station for port `0x60`, the keyboard: `,` reads a key straight into the picture. The cursor is not a number: it is the first colour cell on row 24 that is 0, found by a scan.
 
+The keyboard is polled, not interrupt-driven. At boot, before the first poll, the OS writes `0xAE` (enable the keyboard) and `0xA7` (disable the mouse port) to the controller's port `0x64`. On an 8042 that sets status bit 3 and keeps mouse bytes out, so the status reads `0x1C` with nothing waiting and `0x1D` with a key byte waiting (measured in QEMU), and the wait polls until it reads exactly `0x1D`. A controller that ignored the commands and shows other values would leave the shell waiting for ever (ISSUES 19, 19.1).
+
 | Home cell | Use |
 |---|---|
 | `0xB8FA0` | landing pad, always 0: scans from the input row stop here |
