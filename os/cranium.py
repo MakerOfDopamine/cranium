@@ -35,9 +35,11 @@ The screen is a form with fixed places (DESIGN.md, "The screen and home"):
                   colour cell and the next two cells always form a station for port 0x60
     after it      home (0xB8FA0 on): the OS's own cells, right next to the input row
 
-The keyboard is polled (interrupts are off): status port 0x64 reads 0x1C when no byte waits,
-0x1D when one does (measured in QEMU only; ISSUES 19). The wait loop subtracts 0x1C and leaves
-when anything is left: a cheap test, but it trusts that exact idle value.
+The keyboard is polled (interrupts are off). At boot the OS writes 0xAE (keyboard on) and 0xA7
+(mouse port off) to port 0x64; after that an 8042's status reads 0x1C when no byte waits and
+0x1D when one does (bit 3, "last write was a command", is set by the writes; measured in QEMU;
+ISSUES 19). The wait loop polls until the status is exactly 0x1D: a controller that ignored
+the commands and shows other values would leave the shell waiting for ever (ISSUES 19.1).
 
 The cursor is not a number but a place: the first colour cell on row 24 that is 0 is the one
 after the cursor's, and a scan finds it. Every pass of the main loop waits at home for a key,

@@ -1,6 +1,6 @@
 """os/cranium.py, whole program: the wait for a key, after the boot's keyboard controller
 commands (0xAE, 0xA7 to port 0x64; ISSUES 19). Original (0e8f899): read port 0x64, take 0x1C off,
-and leave when anything is left: any status but 0x1C means "a byte waits". Candidate (the exact
+and leave when anything is left: any status but 0x1C means "a byte waits". Candidate (fc1257b: the exact
 wait of branch search/os-wait, 9fece13, re-applied on main): read port 0x64, take 0x1D off, and
 loop while anything is left: only 0x1D means "a byte waits"; no flag cell.
 
@@ -40,4 +40,5 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    # pinned to the change itself, so later changes to os/cranium.py do not alter this comparison
+    return compare.at_commit("fc1257b", "os/cranium.py")

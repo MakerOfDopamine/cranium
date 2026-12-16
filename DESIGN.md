@@ -85,7 +85,7 @@ Every cell of row 24 after the cursor holds character `0x60` and colour 0 (black
 | `0xB8FA0` | landing pad, always 0: scans from the input row stop here |
 | `+1` | always 0: the end mark of the clearing walk at boot |
 | `+2, +3, +4` | keyboard status station (`0x64`); also used for reboot |
-| `+5` | wait flag |
+| `+5` | unused (the wait flag until the exact wait, ISSUES 19.1) |
 | `+6` | alive: the shell's outer loop runs while it is not 0 |
 | `+7` | Enter was pressed |
 | `+8, +9, +10` | debug-port station (`0xE9`) |
