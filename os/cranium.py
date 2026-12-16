@@ -18,7 +18,7 @@ A command is its whole word and nothing else: "hel", "helpx", "help " (a trailin
 "reboot now" all answer "?" (OPEN-QUESTIONS 31; the table `commands` in build(), match_plan()).
 Esc also halts. Keys outside the typewriter keys
 (arrows, the keypad, the media keys) send 0xE0 and a second byte; that byte is read with the
-0xE0 and dropped, except keypad Enter, which is Enter (ISSUES 23). build(probe=n) builds milestone 3's
+0xE0 and dropped, keypad Enter's too (ISSUES 23, OPEN-QUESTIONS 32). build(probe=n) builds milestone 3's
 key probe instead.
 
 Build and run (never to the default name: a running viewer may have build/disk.img open):
@@ -381,12 +381,11 @@ def build(probe=None):
             p.add(cur, delta)
         return case
 
-    def at_home(cell, marked=True):
+    def at_home(cell):
         """A case that leaves the key loop (Enter, Esc): scan home, end the inner loop and
-        change a home cell (`entered` +1, `alive` -1), scan back. marked: c+7 is still 1."""
+        change a home cell (`entered` +1, `alive` -1), scan back."""
         def case():
-            if marked:
-                not_a_letter()
+            not_a_letter()
             to_home()
             p.add(typing, -1)
             p.add(cell, 1 if cell != alive else -1)
@@ -421,8 +420,8 @@ def build(probe=None):
         """0xE0 comes before the byte of a key outside the typewriter keys (arrows, keypad Enter,
         the media keys), and some of those bytes are a letter's (volume up is 0xE0 0x30, 'b').
         The keyboard sends the two bytes together, so the byte after it is waited for and read
-        here, in the cursor's station (made a station for port 0x64 for the wait), and dropped,
-        except keypad Enter (0x1C), which is Enter."""
+        here, in the cursor's station (made a station for port 0x64 for the wait), and dropped.
+        Keypad Enter (0xE0 0x1C) is dropped too (OPEN-QUESTIONS 32, the user's choice)."""
         p.assume(cur + 2, BLANK)                    # as found_cursor(): no other case has run
         p.assume(cur + 5, 0)
         p.assume(cur + 7, 1)                        # set before the switch: the wait's flag here
@@ -437,13 +436,7 @@ def build(probe=None):
                 p.add(cur + 7, -1)
         p.inp(Station(cur + 1, 0x60, "extended key"))
         p.add(cur + 3, 1)
-        p.add(cur + 1, -ENTER)
-        p.add(cur + 7, 1)
-        with p.when(cur + 1):                       # not keypad Enter: dropped
-            p.add(cur + 7, -1)
-        with p.when(cur + 7):
-            p.add(cur + 7, -1)                      # zero again, as at_home() expects
-            at_home(entered, marked=False)()
+        p.clear(cur + 1)                            # dropped; c+7 is 0 already: not a letter
 
     @p.routine
     def key():

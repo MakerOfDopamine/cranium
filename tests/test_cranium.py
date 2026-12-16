@@ -432,16 +432,14 @@ class ExtendedKeys(ScreenCase):
     letter's: volume up is 0xE0 0x30, 'b' is 0x30 (ISSUES 23)."""
 
     def test_the_byte_after_0xe0_types_nothing(self):
-        for b in range(256):
-            if b == cranium.ENTER:
-                continue
+        for b in range(256):                        # keypad Enter (0x1C) too: OPEN-QUESTIONS 32
             with self.subTest(byte=hex(b)):
                 codes = cranium.scancodes("a") + [cranium.EXTENDED, b] + cranium.scancodes("c\x1b")
                 self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes), mem=None), line="ac")
 
-    def test_keypad_enter_is_enter(self):
+    def test_keypad_enter_does_nothing(self):
         codes = cranium.scancodes("ver") + [0xE0, 0x1C, 0xE0, 0x9C] + cranium.scancodes("x\x1b")
-        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes, idle=2)), line="x", panel=panel(cranium.TITLE))
+        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes, idle=2)), line="verx")
 
     def test_media_keys_after_a_full_line_and_after_enter(self):
         media = [0xE0, 0x30, 0xE0, 0xB0, 0xE0, 0x20, 0xE0, 0xA0, 0xE0, 0x2E, 0xE0, 0xAE]
@@ -454,7 +452,7 @@ class ExtendedKeys(ScreenCase):
         q = qemu.boot(img, keys=["v", "e", "r", "volumeup", "audiomute", "volumedown", "audionext", "up", "kp_divide",
                                  "kp_enter", "a", "esc"])
         self.assertTrue(q.halted)
-        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(line="a", panel=panel(cranium.TITLE)))
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(line="vera"))   # keypad Enter: nothing
         self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
 
 
@@ -506,10 +504,9 @@ class Model(ScreenCase):
         letters = {v: k for k, v in cranium.SCANCODES.items()}
         line, reply, clock, mem, status, regs, ext = "", None, "", "", 0, list(regs), False
         for b in codes:
-            if ext:                                 # the byte after 0xE0: keypad Enter, or nothing
+            if ext:                                 # the byte after 0xE0: nothing, keypad Enter too
                 ext = False
-                if b != cranium.ENTER:
-                    continue
+                continue
             if b == cranium.EXTENDED:
                 ext = True
             elif b in letters:
