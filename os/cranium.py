@@ -68,8 +68,10 @@ Matching is a tree of switches, one level per column, built from the table of wo
 column 2 (a fixed cell, with column 1's zero as its flag) on the first letters; inside each case,
 a switch on column 3 with column 2 (used up by its switch, so 0) as the flag, and so on. A word
 ends where its next column holds the cursor '_': that case runs the command. Every other value is
-a miss, and does nothing there: column 1's colour cell (0x07 at rest, invisible) is made 1 first,
-every command's case takes it to 0, and one "?" afterwards answers for every miss. Columns where
+a miss, and does nothing there. Column 1's colour cell (0x07 at rest, invisible) holds the
+reply's number: it is made 1 ("?") first, and a command's case changes it to its reply's number
+(0: no reply). Afterwards one drain moves the number to row 22 column 40 and one switch there
+writes the reply, so the trip between the rows is not in every reply's code (ISSUES 1.2.1.1.8). Columns where
 3 or more switches can run (3 to 6 now) are first shifted down by 0x5F, so that the cursor is 0
 and 'a' 2 and each switch counts from a small number, and shifted back afterwards (the cells
 after the cursor are the key station's 0x60s). A switch uses its cell up (leaves it 0): the shift
@@ -204,6 +206,8 @@ class MatchPlan:
 
 
 OFFSET = CURSOR     # the cursor becomes 0, letters 2 to 27; the 0x60 after the cursor becomes 1
+REPLY_COL = 40      # row 22 column the reply's number is moved to: past every reply's text and its
+                    # loop counter, and near them (os_reply_codes.py)
 MATCH_MIN = 3       # switches a column needs to be shifted (match_plan())
 
 
@@ -517,13 +521,7 @@ def build(probe=None):
         p.set(screen[24, 2], CURSOR)
         p.set(colour[24, 2], 0x07)
 
-    def answer(text):
-        def case():
-            reply(2, text)
-        return case
-
-    def halt():
-        reply(2, "halted")
+    def stop():
         p.add(alive, -1)
 
     def reboot():
@@ -608,19 +606,23 @@ def build(probe=None):
         pass
 
     # The commands: a line runs one only if it is exactly its word (no trailing space). Adding a
-    # command is one entry here; match() builds the switches from this table. "" is the empty line.
+    # command is one entry here: (its reply on the panel or None, what else it does or None).
+    # node() builds the switches from this table. "" is the empty line.
     commands = {
-        "": nothing,                                # an empty line: the panel is wiped already
-        "help": answer(HELP),
-        "ver": answer(TITLE),
-        "clear": nothing,                           # the panel is wiped already
-        "halt": halt,
-        "reboot": reboot,
-        "time": clock,
-        "mem": memory,
+        "": (None, None),                           # an empty line: the panel is wiped already
+        "help": (HELP, None),
+        "ver": (TITLE, None),
+        "clear": (None, None),                      # the panel is wiped already
+        "halt": ("halted", stop),
+        "reboot": (None, reboot),
+        "time": (None, clock),
+        "mem": (None, memory),
     }
     plan = match_plan(commands)
-    miss = colour[24, 1]                            # 0x07 at rest: 1 while no command has matched
+    # The reply's number: 0 none, 1 "?" (no command matched), then each reply in the table.
+    replies = ["?"] + [r for r, _ in commands.values() if r is not None]
+    code = colour[24, 1]                            # 0x07 at rest; the reply's number while a line runs
+    panel_code = screen[PANEL + 2, REPLY_COL]       # the number, moved to the panel (0 after the wipe)
 
     def node(prefix):
         """The switch on the column after `prefix` (column 2 + len(prefix)), with the column
@@ -630,11 +632,12 @@ def build(probe=None):
         col = 2 + len(prefix)
         cell, off = screen[24, col], plan.offsets.get(col, 0)
         cases = {}
-        for word, body in commands.items():
+        for word, (text, action) in commands.items():
             if word == prefix:
-                def matched(body=body):
-                    p.add(miss, -1)
-                    body()
+                def matched(text=text, action=action):
+                    p.add(code, (replies.index(text) + 1 if text else 0) - 1)
+                    if action:
+                        action()
                 cases[(CURSOR - off) & 0xFF] = matched
         for ch in sorted({w[len(prefix)] for w in commands if w.startswith(prefix) and len(w) > len(prefix)}):
             cases[(ord(ch) - off) & 0xFF] = lambda ch=ch: node(prefix + ch)
@@ -645,16 +648,22 @@ def build(probe=None):
     @p.routine
     def command():
         """Matches the line against `commands`, a column at a time (match_plan()). On the way,
-        a column the switches use up is made non-zero again, or wipe_line() would stop early."""
-        p.assume(miss, 0x07)
-        p.add(miss, 1 - 0x07)
+        a column the switches use up is made non-zero again, or wipe_line() would stop early.
+        The matched case leaves its reply's number by the input row; it is moved to the panel
+        once, and one switch there writes the reply, so no case pays for the trip itself."""
+        p.assume(code, 0x07)
+        p.add(code, 1 - 0x07)
         for col in sorted(plan.offsets):
             p.add(screen[24, col], -plan.offsets[col])
         node("")
         p.set(screen[24, 2], 1)
-        with p.when(miss):                          # no command matched: one "?" for every way
-            reply(2, "?")                           # of missing, not one per switch
-        p.add(miss, 0x07)
+        p.assume(panel_code, 0)
+        p.forget(code)
+        p.drain(code, panel_code)
+        p.add(code, 0x07)
+        p.assume(screen[PANEL + 2, REPLY_COL - 1], 0)
+        p.switch(panel_code, screen[PANEL + 2, REPLY_COL - 1],
+                 {i: (lambda t=t: reply(2, t)) if i else nothing for i, t in enumerate([None] + replies)})
         for col in sorted(plan.offsets):
             p.add(screen[24, col], plan.offsets[col])
 
