@@ -61,7 +61,7 @@ Not checked, from memory: the PC speaker ports (milestone 9), the VGA scroll reg
 4. **The keyboard port is read straight into the screen.** A port station is three cells side by side (data, port low, port high). On row 24 the cells are character, colour, character, colour. So the three cells "colour of the cursor cell, next character, next colour" can be a station for port `0x60` if the next cell holds character `0x60` and colour `0x00`. Colour `0x00` is black on black, so that `0x60` is never seen. The whole empty part of the row is laid out like this once.
 5. **No scancode table.** One `kit.switch` on the scancode. Each case adds a small number to the cursor cell, which already holds `_` (95): `a` is +2, `z` is +27. The letter is made where it is shown.
 6. **A tiny wait loop.** Waiting for a key is a 51-byte loop at home. The big key-handling code is outside it, so idle polling does not pay for scanning it.
-7. **Commands are recognised from the line's first letters on fixed cells,** with `kit.switch`. Reading a letter destroys it, which is fine: the line is wiped after Enter anyway.
+7. **Commands are recognised from the line's letters on fixed cells,** with `kit.switch`. Reading a letter destroys it, which is fine: the line is wiped after Enter anyway. (Built first by the first letters only; since 17 Dec by the whole word, OPEN-QUESTIONS 31.)
 
 ### The screen map (from milestone 2 on)
 
@@ -233,7 +233,7 @@ The simulator's `,` has one queue of bytes per port (`--in PORT:HEX`, or `Sim(in
 **Hardware:** reboot writes `0xFE` to port `0x64` (measured: QEMU resets). Halt is the interpreter's own halt.
 
 **Cost model and design:**
-- No string comparing. Comparing costs about 340 x86 per unit and needs copies. Instead, on Enter, `switch` on the line's first letter at its fixed address (row 24 column 2). The switch's flag is the zero cell in column 1, right beside it. `h` is shared by `help` and `halt`, so that case switches on the second letter, with the first letter's cell (now 0) as its flag. So a command is known by its first one or two letters: `hxyz` runs `help`. Checking whole words is left out.
+- No string comparing. Comparing costs about 340 x86 per unit and needs copies. Instead, on Enter, `switch` on the line's first letter at its fixed address (row 24 column 2). The switch's flag is the zero cell in column 1, right beside it. `h` is shared by `help` and `halt`, so that case switches on the second letter, with the first letter's cell (now 0) as its flag. So a command is known by its first one or two letters: `hxyz` runs `help`. Checking whole words is left out. *(Changed 17 Dec, OPEN-QUESTIONS 31: a command is now its whole word, matched by a switch per column built from a table of words; see `os/cranium.py`.)*
 - A switch leaves its cell zero: the first letter's, and for `h` the second letter's too. Put a non-zero value back in every cell a switch used up before the wipe loop of milestone 5. Otherwise the wipe stops early, and not where `raw(lands_at=...)` says.
 - Before a reply, wipe the panel with a walking loop that stops on the zero colour cell at row 23 column 0. Then `assume` the cells zero and `set` the text: about 95 bytes and 900 x86 per character (measured in milestone 1's form).
 - Reply text sits in the main loop, so each byte of it costs about 10 x86 on every key byte. Keep all replies under about 100 characters in total tonight (about 9 KB).

@@ -75,7 +75,7 @@ So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 u
 | rows 1–19 | free |
 | rows 20–22 | reply panel |
 | row 23 | column 0's colour cell is 0: the end mark for wiping the panel. Columns 54–57: the memory size (`mem`). Columns 59–66: the clock chip's station and counters, black on black. Columns 72–79: the clock (`time`) |
-| row 24 | input: `>` in column 0, a zero character in column 1 (the stop mark), text from column 2 |
+| row 24 | input: `>` in column 0, a zero character in column 1 (the stop mark; its colour cell, `0x07` at rest, is the "no command matched" flag while a line runs), text from column 2 |
 | `0xB8FA0` on | home |
 
 Every cell of row 24 after the cursor holds character `0x60` and colour 0 (black on black, so nothing shows). So the cursor's colour cell and the two cells after it are always a station for port `0x60`, the keyboard: `,` reads a key straight into the picture. The cursor is not a number: it is the first colour cell on row 24 that is 0, found by a scan.
@@ -93,6 +93,8 @@ Every cell of row 24 after the cursor holds character `0x60` and colour 0 (black
 | `+12, +13, +14` | first serial port's station (`0x3F8`) |
 
 Around the cursor's character cell `c` on row 24: `c+1` (its colour) is where the key is read; `c+2`, `c+3` are the station's port (`0x60`, 0), and `c+3` is also the scancode switch's flag; `c+5` marks "Backspace moved the cursor back"; `c+6` is `0x60`, or home's pad when the line is full; `c+7` marks "a letter was typed" (set before the switch, taken off by every case that is not a letter). The comments at the top of `os/cranium.py` explain how each key is handled there.
+
+On Enter the line is matched against a table of command words (`commands` in `os/cranium.py`), whole words only: a switch per column, nested like a tree, with the column before as each switch's flag. Columns where several switches can run are shifted down by `0x5F` first (the cursor becomes 0, `a` 2), so the switches count from small numbers, and back afterwards. Adding a command is one entry in that table.
 
 ### Tools
 

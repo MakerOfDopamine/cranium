@@ -66,3 +66,28 @@ CASES = [
     typed("session", "help\nver\ntime\nmem\nhello world 42\b\b43\n\nhalt\n", idle=3,
           clock=[0x12, 0x34, 0x56, 0x3C, 0x00]),
 ]
+
+# Added 17 Dec, before the full-word matcher was built (OPEN-QUESTIONS 31), and not to be changed
+# to suit a result. WORD_CHANGED: lines that run a command under first-letter matching and answer
+# "?" under full-word matching, so a comparison of the two rules must call them different (the
+# verdict is "Not comparable" on them by design). WORD_SAME: lines both rules treat alike, where
+# the cost of the change can be read; CASES above are all of that kind too.
+WORD_CHANGED = [
+    typed("r, Enter", "r\n\x1b"),
+    typed("hel, Enter", "hel\n\x1b"),
+    typed("helpx, Enter", "helpx\n\x1b"),
+    typed("halts, Enter", "halts\n\x1b"),
+    typed("memo, Enter", "memo\n\x1b", clock=[0x12, 0x34]),
+    typed("ti, Enter", "ti\n\x1b", clock=[0x12, 0x34, 0x56]),
+    typed("vre, Enter", "vre\n\x1b"),
+    typed("reboot x, Enter", "reboot x\n\x1b"),
+    typed("help with a space after, Enter", "help \n\x1b"),
+]
+WORD_SAME = [
+    typed("h, Enter", "h\n\x1b"),
+    typed("hq, Enter", "hq\n\x1b"),
+    typed("clear, Enter", "clear\n\x1b"),
+    typed("time, Enter, 12:34:56", "time\n\x1b", clock=[0x12, 0x34, 0x56]),
+    typed("every command", "help\nver\nclear\ntime\nmem\nhalt\n", clock=[1, 2, 3, 4, 5]),
+    typed("reboot alone", "reboot\n"),
+]

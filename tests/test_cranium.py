@@ -257,20 +257,47 @@ class LineEditing(ScreenCase):
 class Shell(ScreenCase):
     def test_commands(self):
         for text, reply in [("help", cranium.HELP), ("ver", cranium.TITLE), ("xyz", "?"), ("h", "?"),
-                            ("hq", "?"), ("he", cranium.HELP), ("vxyz", cranium.TITLE), ("9", "?"),
+                            ("hq", "?"), ("he", "?"), ("vxyz", "?"), ("9", "?"),
                             (" help", "?"), ("e", "?")]:
             with self.subTest(line=text):
                 self.assertScreen(typing(text + "\n\x1b"), panel=panel(reply))
 
+    def test_whole_words_only(self):
+        """Every command runs on its exact word. Every proper prefix, every one-letter
+        extension, the word with two neighbouring letters swapped, and the word with a space
+        after it answer "?" and do nothing else: no reboot, no halt, no clock, no memory size."""
+        words = ["help", "ver", "clear", "halt", "reboot", "time", "mem"]
+        regs = [0x12, 0x34, 0x56, 0x3C, 0x00]
+        runs = {"help": dict(panel=panel(cranium.HELP)), "ver": dict(panel=panel(cranium.TITLE)),
+                "clear": {}, "halt": dict(panel=panel("halted")), "reboot": dict(status=0xFE),
+                "time": dict(clock="12:34:56"), "mem": dict(mem="1234")}
+        for word in words:
+            with self.subTest(line=word):
+                r = clock_typing(word + "\n\x1b", regs, mem=None)
+                self.assertScreen(r, **runs[word])
+                self.assertEqual(r["out"][-1] == [0x64, 0xFE], word == "reboot")
+        near = set()
+        for word in words:
+            near |= {word[:i] for i in range(1, len(word))}
+            near |= {word + ch for ch in "abcdefghijklmnopqrstuvwxyz0 "}
+            near |= {word[:i] + word[i + 1] + word[i] + word[i + 2:] for i in range(len(word) - 1)}
+            near.add(word + " x")
+        near -= set(words)
+        for text in sorted(near):
+            with self.subTest(line=text):
+                r = clock_typing(text + "\n\x1b", regs, mem=None)
+                self.assertScreen(r, panel=NOT_A_COMMAND)
+                self.assertNotEqual(r["out"][-1], [0x64, 0xFE], "no reboot")
+
     def test_clear_and_an_empty_line_empty_the_panel(self):
         self.assertScreen(typing("help\nclear\n\x1b"))
         self.assertScreen(typing("ver\n\n\x1b"))
-        self.assertScreen(typing("ver\nc\n\x1b"))
+        self.assertScreen(typing("ver\nc\n\x1b"), panel=NOT_A_COMMAND)
 
     def test_a_long_line_and_a_full_line(self):
-        self.assertScreen(typing("help me with this\n\x1b"), panel=panel(cranium.HELP))
+        self.assertScreen(typing("help me with this\n\x1b"), panel=NOT_A_COMMAND)
         self.assertScreen(typing("h" * 80 + "\n\x1b"), panel=panel("?"))
-        self.assertScreen(typing("v" * 80 + "\nab\x1b"), line="ab", panel=panel(cranium.TITLE))
+        self.assertScreen(typing("v" * 80 + "\nab\x1b"), line="ab", panel=NOT_A_COMMAND)
 
     def test_halt(self):
         r = typing("halt\n")
@@ -413,7 +440,7 @@ class ExtendedKeys(ScreenCase):
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_in_qemu(self):
         img = build.build_image(PROG.code(), "cranium", outdir=TMP)
-        q = qemu.boot(img, keys=["v", "volumeup", "audiomute", "volumedown", "audionext", "up", "kp_divide",
+        q = qemu.boot(img, keys=["v", "e", "r", "volumeup", "audiomute", "volumedown", "audionext", "up", "kp_divide",
                                  "kp_enter", "a", "esc"])
         self.assertTrue(q.halted)
         self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(line="a", panel=panel(cranium.TITLE)))
@@ -426,7 +453,7 @@ class OddSequences(ScreenCase):
     def test_releases_without_presses_and_held_keys(self):
         # releases of letters never pressed, then a held key (presses with no release) and Enter held
         codes = [0x9E, 0xB0, 0x9C, 0x8E, 0x81] + [0x2F] * 5 + [0xAF] + [0x1C] + cranium.scancodes("ab\x1b")
-        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes)), line="ab", panel=panel(cranium.TITLE))
+        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes)), line="ab", panel=NOT_A_COMMAND)
         # Enter held: the first runs the line, the repeats run empty lines, which empty the panel
         codes = [0x2F] * 5 + [0x1C] * 3 + [0x9C] + cranium.scancodes("ab\x1b")
         self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes)), line="ab")
@@ -441,12 +468,12 @@ class OddSequences(ScreenCase):
         self.assertScreen(typing("help\nclear\n\nver\n\x1b", idle=1), panel=panel(cranium.TITLE))
 
     def test_commands_with_trailing_text(self):
-        for text, reply in [("ver 2", cranium.TITLE), ("help me", cranium.HELP), ("clear all", ""),
-                            ("halted", "halted"), ("x help", "?")]:
+        # a command's word followed by anything is not the command (OPEN-QUESTIONS 31)
+        for text in ("ver 2", "help me", "clear all", "halted", "x help", "reboot now"):
             with self.subTest(line=text):
                 r = typing(text + "\n\x1b")
-                self.assertScreen(r, panel=panel(reply) if reply else ())
-        self.assertScreen(clock_typing("timex\nmemory\n\x1b", [1, 2, 3, 4, 5]), clock="01:02:03", mem="0405")
+                self.assertScreen(r, panel=NOT_A_COMMAND)
+        self.assertScreen(clock_typing("timex\nmemory\n\x1b", [1, 2, 3, 4, 5]), panel=NOT_A_COMMAND)
 
     def test_time_shows_any_byte_as_two_nibbles(self):
         # the clock chip's bytes are BCD in 24-hour mode under QEMU. Anything else (binary mode,
@@ -481,20 +508,20 @@ class Model(ScreenCase):
             elif b == cranium.ESC:
                 break
             elif b == cranium.ENTER:
-                first, reply = line[:2], None
-                if first[:1] == "t":
+                reply = None                        # a command is its whole word, nothing more
+                if line == "time":
                     clock = "{:02x}:{:02x}:{:02x}".format(*regs[:3])
                     regs = regs[3:]
-                elif first[:1] == "m":
+                elif line == "mem":
                     mem = "{:02X}{:02X}".format(*regs[:2])
                     regs = regs[2:]
-                elif first[:1] == "r":
+                elif line == "reboot":
                     status = 0xFE
-                elif first in ("he", "ha"):
-                    reply = cranium.HELP if first == "he" else "halted"
-                elif first[:1] == "v":
+                elif line in ("help", "halt"):
+                    reply = cranium.HELP if line == "help" else "halted"
+                elif line == "ver":
                     reply = cranium.TITLE
-                elif first and first[:1] != "c":
+                elif line not in ("", "clear"):
                     reply = "?"
                 line = ""
                 if status or reply == "halted":
@@ -503,7 +530,8 @@ class Model(ScreenCase):
 
     def test_random_sequences(self):
         import random
-        letters, words = list(cranium.SCANCODES.values()), ["help", "ver", "time", "mem", "clear", "ha", "xyz", "c"]
+        letters, words = list(cranium.SCANCODES.values()), ["help", "ver", "time", "mem", "clear", "halt", "reboot", "ha", "xyz", "c", "hel", "r",
+                                                    "memo", "verx", "timex", "rebootx"]
         for seed in range(150):
             rng = random.Random(seed)
             codes = []
@@ -552,7 +580,7 @@ class Model(ScreenCase):
         self.assertTrue(q.halted)
         self.assertEqual(q.keys_sent, len(text))
         self.assertEqual(q.screen_text()[24][:13], "> abcdefghxy_")
-        self.assertEqual(q.screen_text()[22], cranium.TITLE)
+        self.assertEqual(q.screen_text()[22], "?")      # "verify" is not "ver"
         self.assertEqual(q.screen_text()[23][cranium.MEM:cranium.MEM + 4], "3C00")
 
 

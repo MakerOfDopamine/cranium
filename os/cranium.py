@@ -13,8 +13,9 @@ refuses further letters. Enter runs the line as a command and answers in the rep
     mem      shows the memory above 1 MB, in KB, in hex, on row 23 (columns 54-57)
     anything else answers "?"; an empty line empties the panel
 
-A command is known by its first letter, or its first two for the two that start with 'h':
-"hxyz" is help (ROADMAP.md, decision 2). Esc also halts. Keys outside the typewriter keys
+A command is its whole word and nothing else: "hel", "helpx", "help " (a trailing space) and
+"reboot now" all answer "?" (OPEN-QUESTIONS 31; the table `commands` in build(), match_plan()).
+Esc also halts. Keys outside the typewriter keys
 (arrows, the keypad, the media keys) send 0xE0 and a second byte; that byte is read with the
 0xE0 and dropped, except keypad Enter, which is Enter (ISSUES 23). build(probe=n) builds milestone 3's
 key probe instead.
@@ -60,10 +61,21 @@ the cursor. Enter, like Esc, has to reach home, which is not at a fixed distance
 cursor: its case scans there, ends the key loop (`typing`), sets "entered" (Esc: clears
 "alive"), and scans back: left along the characters to column 1's zero, then right to the
 cursor. The line is then run at home, in the outer loop:
-the panel is wiped; a switch on the line's first letter (row 24 column 2, a fixed cell, with
-column 1's zero as its flag) answers; and a walking loop wipes row 24 from the cursor leftwards
-to column 1's zero. A switch uses its cell up (leaves it 0), so the cells it used are made
-non-zero again first, or the wipe would stop early.
+the panel is wiped; the line is matched against the command words and answers; and a walking
+loop wipes row 24 from the cursor leftwards to column 1's zero.
+
+Matching is a tree of switches, one level per column, built from the table of words: a switch on
+column 2 (a fixed cell, with column 1's zero as its flag) on the first letters; inside each case,
+a switch on column 3 with column 2 (used up by its switch, so 0) as the flag, and so on. A word
+ends where its next column holds the cursor '_': that case runs the command. Every other value is
+a miss, and does nothing there: column 1's colour cell (0x07 at rest, invisible) is made 1 first,
+every command's case takes it to 0, and one "?" afterwards answers for every miss. Columns where
+3 or more switches can run (3 to 6 now) are first shifted down by 0x5F, so that the cursor is 0
+and 'a' 2 and each switch counts from a small number, and shifted back afterwards (the cells
+after the cursor are the key station's 0x60s). A switch uses its cell up (leaves it 0): the shift
+back makes such a cell non-zero again, and on an unshifted column it is set to 1, or the wipe
+would stop early. Each byte of this code costs about 10 x86 on every Enter (scanned by the outer
+loop's ']', and run or skipped), so it is kept short; a key byte does not scan it.
 
 c+7 is set to 1 ("a letter was typed") before the switch; every case that is not a letter, and
 the default, takes it off again. A letter's case only adds to c (the cursor's '_' becomes the
@@ -182,6 +194,31 @@ def letter_loop(delta):
             if step and n * abs(step) <= abs(delta) + abs(step) and n + abs(step) + abs(delta - n * step) + 6 < size:
                 best, size = (n, step), n + abs(step) + abs(delta - n * step) + 6
     return best
+
+
+class MatchPlan:
+    """How command() matches the line: which input-row columns are first shifted down by
+    OFFSET, so that their switches count from small numbers (the cursor is 0, 'a' is 2)."""
+    def __init__(self, offsets):
+        self.offsets = offsets
+
+
+OFFSET = CURSOR     # the cursor becomes 0, letters 2 to 27; the 0x60 after the cursor becomes 1
+MATCH_MIN = 3       # switches a column needs to be shifted (match_plan())
+
+
+def match_plan(words):
+    """A column gets the offset when at least 3 switches can run on it: the offset costs about
+    2 * OFFSET bytes (down before the switches, up after), each switch on an unshifted column
+    about OFFSET (its first count down, from 0 to the smallest case). Column 2 has one switch
+    (the first letter) and is never shifted. Each byte of command() costs about 10 x86 on every
+    Enter (scanned by the outer loop's ']', then run or skipped), so fewer bytes is cheaper too."""
+    offsets = {}
+    for depth in range(1, max(len(w) for w in words) + 1):
+        switches = {w[:depth] for w in words if len(w) >= depth}
+        if len(switches) >= MATCH_MIN:
+            offsets[2 + depth] = OFFSET
+    return MatchPlan(offsets)
 
 
 def BOOT_BYTES(p):
@@ -567,26 +604,59 @@ def build(probe=None):
             read_cmos(reg)
             digits(screen[23, col], screen[23, col + 1], hexa=True)
 
-    def second_letter(cases):
-        """For commands sharing a first letter: switch on the second one, with the first one's
-        cell (used up, so 0) as the flag; then make the second one's cell non-zero again."""
-        def case():
-            p.switch(screen[24, 3], screen[24, 2], {ord(k): f for k, f in cases.items()}, default=answer("?"))
-            p.set(screen[24, 3], 1)
-        return case
+    def nothing():
+        pass
+
+    # The commands: a line runs one only if it is exactly its word (no trailing space). Adding a
+    # command is one entry here; match() builds the switches from this table. "" is the empty line.
+    commands = {
+        "": nothing,                                # an empty line: the panel is wiped already
+        "help": answer(HELP),
+        "ver": answer(TITLE),
+        "clear": nothing,                           # the panel is wiped already
+        "halt": halt,
+        "reboot": reboot,
+        "time": clock,
+        "mem": memory,
+    }
+    plan = match_plan(commands)
+    miss = colour[24, 1]                            # 0x07 at rest: 1 while no command has matched
+
+    def node(prefix):
+        """The switch on the column after `prefix` (column 2 + len(prefix)), with the column
+        before it as the flag (used up by the switch one level up, so 0; column 1's zero for the
+        first). A case is a letter that continues some command's word, or the cursor, which ends
+        the word there. Nothing else is a case: the default does nothing, and "?" comes later."""
+        col = 2 + len(prefix)
+        cell, off = screen[24, col], plan.offsets.get(col, 0)
+        cases = {}
+        for word, body in commands.items():
+            if word == prefix:
+                def matched(body=body):
+                    p.add(miss, -1)
+                    body()
+                cases[(CURSOR - off) & 0xFF] = matched
+        for ch in sorted({w[len(prefix)] for w in commands if w.startswith(prefix) and len(w) > len(prefix)}):
+            cases[(ord(ch) - off) & 0xFF] = lambda ch=ch: node(prefix + ch)
+        p.switch(cell, screen[24, col - 1], cases)
+        if col not in plan.offsets and prefix:
+            p.add(cell, 1)                          # used up: non-zero again for wipe_line()
 
     @p.routine
     def command():
-        p.switch(screen[24, 2], screen[24, 1], {
-            ord("h"): second_letter({"e": answer(HELP), "a": halt}),
-            ord("v"): answer(TITLE),
-            ord("c"): lambda: None,                 # clear: the panel is wiped already
-            ord("r"): reboot,
-            ord("t"): clock,
-            ord("m"): memory,
-            CURSOR: lambda: None,                   # an empty line
-        }, default=answer("?"))
+        """Matches the line against `commands`, a column at a time (match_plan()). On the way,
+        a column the switches use up is made non-zero again, or wipe_line() would stop early."""
+        p.assume(miss, 0x07)
+        p.add(miss, 1 - 0x07)
+        for col in sorted(plan.offsets):
+            p.add(screen[24, col], -plan.offsets[col])
+        node("")
         p.set(screen[24, 2], 1)
+        with p.when(miss):                          # no command matched: one "?" for every way
+            reply(2, "?")                           # of missing, not one per switch
+        p.add(miss, 0x07)
+        for col in sorted(plan.offsets):
+            p.add(screen[24, col], plan.offsets[col])
 
     @p.routine
     def run_line():
