@@ -33,4 +33,4 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    return compare.at_commit("1eb3acc", "os/cranium.py")

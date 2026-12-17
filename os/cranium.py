@@ -858,7 +858,23 @@ def build(probe=None):
         stems = [w.rstrip() for w in commands]
         for ch in sorted({w[len(prefix)] for w in stems if w.startswith(prefix) and len(w) > len(prefix)}):
             cases[(ord(ch) - off) & 0xFF] = lambda ch=ch: node(prefix + ch)
-        p.switch(cell, screen[24, col - 1], cases)
+        flag = screen[24, col - 1]
+        if prefix:
+            # The switch first counts the cell from 0 down to its smallest case. On a column
+            # that is not shifted, or before a space, that is a long run, which runs only on lines
+            # that get this far and is scanned on every Enter: the column before (the flag, 0
+            # here) counts a short loop for it instead, where that is fewer bytes (ISSUES 1.2.1.1.13).
+            # Not on the way to "reboot"'s end: that line ends the machine, so it never gets the
+            # outer loop's scan back over the bytes saved, and the loop would make it dearer.
+            below = {w.rstrip() for w in commands if w.startswith(prefix)}
+            low = min(cases) if below - {"reboot"} else 0
+            delta = -low if low <= 128 else 256 - low
+            n, step = letter_loop(delta, 2) if low else (0, 0)
+            if n:
+                p.assume(flag, 0)
+                add_by_loop(flag, cell, delta)
+                cases = {(v - low) & 0xFF: f for v, f in cases.items()}
+        p.switch(cell, flag, cases)
         if col not in plan.offsets and prefix:
             p.add(cell, 1)                          # used up: non-zero again for wipe_line()
 

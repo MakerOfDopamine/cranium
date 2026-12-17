@@ -996,6 +996,8 @@ class Model(ScreenCase):
         # 283,357, boot to Esc 8,174,805. Every byte outside the key loop costs about 10 x86 per
         # Enter, and the two room-making changes about 21,000 (ISSUES 1.2.1.1.9), so the limit
         # for Enter was raised from 260,000 to 300,000 (OPEN-QUESTIONS 56); the others are as they were.
+        # After the test and optimisation pass (18 Dec, OPEN-QUESTIONS 60): a letter 67,029, Enter on an
+        # empty line 266,507, boot to Esc 8,172,260 (simulator). The limits are left as they were.
         esc = typing("\x1b", mem=None)
         a = typing("a\x1b", mem=None)
         enter = typing("\n\x1b", mem=None)
