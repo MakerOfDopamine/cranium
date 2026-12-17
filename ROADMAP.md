@@ -374,11 +374,11 @@ What it costs to be honest about it: the name typed after `cat` must be compared
 | Flags and the action switch | 100 | estimate |
 | **Total** | **about 5,800** | |
 
-So room has to be made first. Two changes to the existing code, both tried tonight on a copy of `os/cranium.py` (same screen, same replies on the program's own inputs):
+So room has to be made first. Two changes to the existing code, both tried tonight on a copy of `os/cranium.py`. Checked there: the program's own inputs run to the halt with no failed check, and rows 22 and 24 end the same. Not checked: the whole screen, the other tests, QEMU.
 
 | Change | Bytes | x86 |
 |---|---|---|
-| **A top mark.** Row 19 column 63's colour cell is set to 0 at boot (that one cell can then show nothing). `wipe_panel` goes to row 24 and finds the panel by a scan left along the colour cells to that mark, where it went 647 cells in a straight run | 472 fewer (measured, with the mark at column 79) | 7,500 more per Enter (measured: 52,311 over the 7 Enters of the program's own inputs) |
+| **A top mark.** Row 19 column 63's colour cell is set to 0 at boot (that one cell can then show nothing). `wipe_panel` goes to row 24 and finds the panel by a scan left along the colour cells to that mark, where it went 647 cells in a straight run | 472 fewer (measured, with the mark at column 79) | at most 7,500 more per Enter (measured: 52,311 more over the whole run of the program's own inputs, 7 Enters; that includes setting the mark at boot) |
 | **The column shift as a loop.** `command()` takes `0x5F` off four columns before the tree and adds it back after: 760 bytes of `-` and `+`. One loop of 19 passes of 5, counted on column 1's zero, does all four columns | 674 fewer (measured) | 10,600 more per Enter (measured: 74,064 over 7 Enters) |
 
 Both are dearer to run and are done for their bytes; the limit is on bytes. After them 5,612 bytes are free, against about 5,800 needed. That is too close to promise. So there is a reserve, in this order, each used only when the test would otherwise fail:
@@ -415,7 +415,8 @@ New cells. None are at home; home stays as it is.
 
 Rules for the new words (decision 3):
 
-- A command that takes an argument needs exactly one space after its word. `echo`, `cat` and `calc` alone answer `?`.
+- A command that takes an argument needs exactly one space after its word. The word alone (`echo`, `cat`, `calc`, no space) answers `?`.
+- The word and a space with nothing after it: `echo ` empties the panel; `cat ` answers `?` (no file has an empty name); `calc ` shows `0`.
 - A command that takes none still refuses anything after its word: `help ` and `reboot now` answer `?`, as the tests check today.
 - A second space is part of the argument.
 
@@ -471,7 +472,7 @@ Rules for the new words (decision 3):
 | row 19 columns 64 to 79 | where a sector's first 16 bytes land (zeros) |
 | row 23 column 1, character | the "show the file" mark |
 
-**Tests:** simulator: the two queues are fed in step, `0x58` on port `0x1F7` for each read (with `0xD0` bytes before it to act out a busy drive) and the sector's 256 useful bytes on port `0x1F0`; a helper builds them from the same files the image gets. Checked: the panel's text; the whole screen and home; the port writes, which name the sector asked for (`[0x1F3, 131]`: the simulator records every `.`). Cases: `ls`; each file; a name that is a prefix of a file's; a file's name with a letter more; 7 letters; `cat ` alone; `cat` twice in a row; `time` and `help` after `cat`. QEMU: `cat readme` and `ls` by `sendkey` on an image with files, three runs each (the busy time is real time there); `cat nosuch`.
+**Tests:** simulator: the two queues are fed in step, `0x58` on port `0x1F7` for each read (with `0xD0` bytes before it to act out a busy drive) and the sector's 256 useful bytes on port `0x1F0`; a helper builds them from the same files the image gets. Checked: the panel's text; the whole screen and home; the port writes, which name the sector asked for (`[0x1F3, 131]`: the simulator records every `.`). Cases: `ls`; each file; a name that is a prefix of a file's; a file's name with a letter more; 7 letters; `cat ` with nothing after it and `cat` with no space (both `?`); `cat` twice in a row; `time` and `help` after `cat`. QEMU: `cat readme` and `ls` by `sendkey` on an image with files, three runs each (the busy time is real time there); `cat nosuch`.
 
 **Cost:** the lookup 11.7 million x86 (measured in the prototype; 6 ms in QEMU). The command 3,414 (measured). Showing a sector about 130,000 without the per-byte status check (estimate; 614,057 measured with it). About 2,700 bytes with its two words (see the budget table).
 
@@ -481,6 +482,7 @@ Rules for the new words (decision 3):
 - **A machine with no disk at these ports hangs.** The wait polls until it reads `0x58`, and Esc is not looked at meanwhile (ISSUES 1.1.2.5; the keyboard has the same kind of risk, ISSUES 19). QEMU started as `tools/qemu.py` starts it is fine.
 - The status values and "a read with no data gives 0" are QEMU's, measured once.
 - The simulator has no disk: it cannot know that the bytes it is fed belong to the sector asked for (ISSUES 1.1.2.4). Only the QEMU test proves a whole `cat`.
+- **No whole `cat` has run anywhere yet.** In QEMU: the command, and one sector read into the picture with the status checked before every byte. In the simulator only: the lookup. Never run: the wait once at row 24 followed by 256 reads with no further check, two commands in a row with the lookup between them, and the read on the panel without its per-byte check.
 - Code relative to the walk's cell is not checked by the simulator (ISSUES 3.3.3): compare every cell of rows 19 to 24.
 - The lookup is 11.7 million x86 because every byte is drained three times over 8 to 22 cells. It is not noticeable, and it is the largest single piece of new code. The cheaper shape (a test that keeps the cell, 1,067 bytes and 3.2 million x86 in prototype `lookup.py`) needs the name's colour cells at 0, and they cannot be put back afterwards without knowing where the cursor is.
 
@@ -488,9 +490,9 @@ Rules for the new words (decision 3):
 
 ## Milestone 11: `calc`
 
-**You see:** `calc 2+3*4` and Enter: row 23 shows `14` at columns 46 to 48. `calc 2+x` answers `?`.
+**You see:** `calc 2+3*4` and Enter: row 23 shows `14` at columns 45 to 47. `calc 2+a` answers `?`.
 
-**Hardware:** the keyboard. Five more keys type characters: keypad `+`, `-`, `*`, and the main `-` and `=` keys (`=` types `+`: it is the same key, and there is no Shift). `x` also means "times" inside `calc`, for keyboards without a keypad. (Decision 6.)
+**Hardware:** the keyboard. Five more keys type characters: keypad `+`, `-`, `*`, and the main `-` and `=` keys (`=` types `+`: it is the same key, and there is no Shift). `x` also means "times" inside `calc`, for keyboards without a keypad: `2x3` is `6`. (Decision 6. The prototype had no case for `x`; it is one more case, like `*`'s.)
 
 **Cost model and design** (prototype `calc.py`, in the simulator: 13 expressions, all right, the row left in order):
 - **The expression is pulled through one cell; the machine does not move.** The window is row 24 column 7, the argument's first cell. Each step runs one `switch` on the window (digits, `+`, `-`, `*`, the cursor, anything else), then moves every character from column 8 to the cursor one column left, with a walk along the colour cells. The line gets one shorter each step, and stays a correct line: the old cursor cell becomes an empty one (`0x60`, colour 0). When the window holds the cursor, the expression is done. This costs moves (about 5,000 x86 per character per step), and needs no code per column.
@@ -511,9 +513,9 @@ Rules for the new words (decision 3):
 | column 5: character, colour | "add the term", "an operator was read" |
 | column 6: character, colour | the digit read, "go on" (the loop's cell) |
 | column 7: character, colour | the window, the switch's flag |
-| row 23 columns 46 to 48 | the answer; columns 49 to 52: the two countdowns and the number, black on black |
+| row 23 columns 45 to 47 | the answer; columns 48 to 51: the two countdowns and the number, black on black. Their colour cells start as `0x07` and are set to 0 at boot, as the clock's are (`test()` needs the two cells after a countdown at 0). The prototype ran on zero RAM and did not try this |
 
-**Tests:** simulator: the 13 expressions of the prototype (`2+3*4`, `7`, an empty one, `10*10+5`, `255`, `9-4`, `2*3*4+5*6-1`, `100+100+100`, `3-5`, `12*12`, `2+x`, `200-45*3`, `15*17`), each with the whole screen and home compared; a 60-character expression; `calc` then `time` then `calc`. The key bytes come from `scancodes()`, which learns the five keys. QEMU: `c,a,l,c,spc,2,kp_add,3,kp_multiply,4,ret,esc`.
+**Tests:** simulator: the 13 expressions of the prototype (`2+3*4`, `7`, an empty one (`calc `, which shows `0`), `10*10+5`, `255`, `9-4`, `2*3*4+5*6-1`, `100+100+100`, `3-5`, `12*12`, `2+x`, `200-45*3`, `15*17`; with `x` as "times" the error case becomes `2+a`, and `2x3` is added), each with the whole screen and home compared; a 60-character expression; `calc` then `time` then `calc`. The key bytes come from `scancodes()`, which learns the five keys. QEMU: `c,a,l,c,spc,2,kp_add,3,kp_multiply,4,ret,esc`.
 
 **Cost (measured in the prototype, simulator):** `2+3*4` 199,187 x86; `12*12` 619,971; `200-45*3` 3,038,963 (the dearest tried: a product started at 255 runs its loop 255 times). 1,524 bytes without the keys, the word and blank leading zeros; about 2,050 with them (estimate).
 
@@ -542,11 +544,11 @@ They mirror `OPEN-QUESTIONS.md`, "Overnight 17 Dec: arguments, files, calc". Eac
 
 1. **The 16 KB limit.** Default: it stays, and room is made (the two changes, then the reserve). Its reason has gone since the key loop was split off; a limit on the key loop would let the rest grow.
 2. **`help` from the disk** if the bytes run out. Default: yes, as reserve 2, only when needed.
-3. **Argument rules:** one space; a bare `echo`, `cat` or `calc` answers `?`; `help ` still answers `?`.
+3. **Argument rules:** one space; `echo`, `cat` or `calc` with no space answers `?`; `echo ` empties the panel, `cat ` answers `?`, `calc ` shows `0`; `help ` still answers `?`.
 4. **`ls` shows a listing the build wrote**, not one the OS makes from the table. Default: the build's.
 5. **`calc`'s numbers:** 0 to 255, wrapping, no division or parentheses. Default: as said.
 6. **`calc`'s keys:** keypad `+ - *`, the main `-`, `=` for `+`, `x` for times. Default: as said.
-7. **Where things show:** `echo` on row 22; a file on rows 20 to 22; `calc`'s answer on row 23, columns 46 to 48, where it stays like the clock.
+7. **Where things show:** `echo` on row 22; a file on rows 20 to 22; `calc`'s answer on row 23, columns 45 to 47, where it stays like the clock.
 8. **One file is one sector:** 3 lines of 80. Default: yes for now.
 9. **A missing disk hangs `ls` and `cat`.** Default: accepted, as for the keyboard.
 10. **The milestones were renumbered:** beep, scrolling, the store in RAM and tasks are now 12 to 15.
