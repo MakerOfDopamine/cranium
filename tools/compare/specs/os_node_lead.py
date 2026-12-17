@@ -5,7 +5,10 @@ or 140 '+', and before an argument's space (after "cat", "calc", "echo", where t
 only case) a run of 63 '+'. These run only on lines that get that far, and are scanned on every
 Enter. Original (1eb3acc): the runs. Candidate: a short loop counted on the switch's flag cell
 (the column before, 0 there), where that is fewer bytes; the cases are then counted from the
-smallest. The root switch (column 2, run on every Enter) is left as it was.
+smallest. The root switch (column 2, run on every Enter) is left as it was, and so are the two
+on the way to the end of "reboot" (that line ends the machine and never gets the outer loop's
+scan back over the bytes saved: with them the first run of this spec was "Mixed", dearer only on
+"reboot alone", by 1,702 x86).
 
     python3 tools/compare tools/compare/specs/os_node_lead.py
 

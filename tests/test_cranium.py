@@ -958,7 +958,8 @@ class Model(ScreenCase):
                                                     "memo", "verx", "timex", "rebootx",
                                                     "echo", "echo ", "echo hi", "echo  a1", "echox", "ech",
                                                     "ls", "ls ", "cat readme", "cat notes", "cat hello", "cat ", "cat", "cat x",
-                                                    "calc 2+3*4", "calc 2+a", "calc ", "calc", "calc 7x8-9", "calc -1"]
+                                                    "calc 2+3*4", "calc 2+a", "calc ", "calc", "calc 7x8-9", "calc -1",
+                                                    "calc 2*-3", "calc 1+", "calc +3", "calc 1**2"]
         letters += list(cranium.KEYS_ALSO)
         for seed in range(150):
             rng = random.Random(seed)
