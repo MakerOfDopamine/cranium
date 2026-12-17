@@ -77,6 +77,7 @@ def expected_screen(line="", panel=(), cursor_colour=0x07, clock="", mem=""):
         for i, ch in enumerate(text):
             s[(cranium.PANEL + r) * 160 + 2 * i] = 0 if ch == " " else ord(ch)   # a space is left 0
     s[(cranium.PANEL + 3) * 160 + 1] = 0
+    s[cranium.TOP[0] * 160 + 2 * cranium.TOP[1] + 1] = 0      # the top mark
     row = 24 * 160
     s[row] = ord(">")
     for i, ch in enumerate(line):

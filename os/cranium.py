@@ -28,6 +28,8 @@ Build and run (never to the default name: a running viewer may have build/disk.i
 The screen is a form with fixed places (DESIGN.md, "The screen and home"):
 
     row 0         title
+    row 19        column 63's colour cell is 0: the top mark, where scans left along the
+                  panel's colour cells stop (the panel is found by scans, not long runs of '<')
     rows 20-22    reply panel
     row 23        column 0's colour cell is 0: the end mark for wiping the panel
     row 24        input: '>' in column 0, a zero character in column 1, text from column 2;
@@ -119,6 +121,8 @@ HOME_CELLS = 15               # cleared at boot: they start as 0x20/0x07, not ze
 CURSOR = ord("_")
 BLANK = 0x60                  # an empty cell after the cursor: character 0x60 (the port), colour 0
 PANEL = 20                    # first row of the reply panel
+TOP = (19, 63)                # its colour cell is 0: the top mark, where scans left along the
+                              # colour cells stop (wipe_panel(), and files from milestone 10)
 LINE_MAX = 75                 # characters the input line holds: columns 2 to 76
 HELP = "help ver clear time mem halt reboot"
 CLOCK = 72                    # row 23 column where hh:mm:ss starts
@@ -310,6 +314,8 @@ def build(probe=None):
     @p.routine
     def layout():
         # Every character cell is 0 now and every colour cell 0x07 (the simulator checks these).
+        p.assume(colour[TOP], 0x07)
+        p.set(colour[TOP], 0)                         # the top mark: the panel is found by a scan
         p.assume(colour[PANEL + 3, 0], 0x07)
         p.set(colour[PANEL + 3, 0], 0)                # the end mark for wiping the panel
         for col in range(3):
@@ -499,9 +505,18 @@ def build(probe=None):
 
     @p.routine
     def wipe_panel():
-        """Rows 20 to 22: every character 0. Stops on row 23 column 0's colour (0)."""
-        p.goto(colour[PANEL, 0])
-        with p.walk(2, lands_at=colour[PANEL + 3, 0], writes=[(screen[PANEL, 0].addr, screen[PANEL + 3, 0].addr)]) as at:
+        """Rows 20 to 22, and row 19 after the top mark: every character 0. The head finds the
+        panel by scans, which are fewer bytes than the straight run of about 800 '<' from home
+        (ISSUES 1.2.1.1.9): left along row 24's characters to column 1's zero (every character
+        from column 2 on is a letter, the cursor or 0x60), a fixed step to row 22 column 79's
+        colour, and left along the panel's colour cells to the top mark. Then a walk right clears
+        the characters; it stops on row 23 column 0's colour (0)."""
+        p.goto(screen[24, 79])
+        p.scan(-2, lands_at=screen[24, 1])
+        p.goto(colour[PANEL + 2, 79])
+        p.scan(-2, lands_at=colour[TOP])
+        p.goto(colour[TOP] + 2)
+        with p.walk(2, lands_at=colour[PANEL + 3, 0], writes=[(screen[TOP].addr + 2, screen[PANEL + 3, 0].addr)]) as at:
             p.clear(at - 1)
 
     @p.routine
