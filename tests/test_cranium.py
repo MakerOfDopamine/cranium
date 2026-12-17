@@ -615,6 +615,19 @@ class Files(ScreenCase):
         self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(line="ab", panel=shown("readme")))
         self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
 
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_in_qemu_the_high_bytes_are_never_read(self):
+        # each ',' on port 0x1F0 gives the low byte of a 16-bit word (ISSUES 1.1.2): random high
+        # bytes in every word of the files' sectors change nothing
+        import random
+        rng, tail = random.Random(7), bytearray(cranium.DISK_TAIL)
+        for i in range(1, len(tail), 2):
+            tail[i] = rng.randrange(256)
+        img = build.build_image(PROG.code(), "cranium-high", outdir=TMP, tail=bytes(tail))
+        q = qemu.boot(img, keys=cranium.qemu_keys("ls\ncat notes\n\x1b"))
+        self.assertTrue(q.halted)
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(panel=shown("notes")))
+
 
 def calc_value(expr):
     """What calc shows for an expression: its own machine, in Python (ROADMAP.md milestone 11).
