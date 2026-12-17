@@ -96,6 +96,22 @@ The keyboard is polled, not interrupt-driven. At boot, before the first poll, th
 
 Around the cursor's character cell `c` on row 24: `c+1` (its colour) is where the key is read; `c+2`, `c+3` are the station's port (`0x60`, 0), and `c+3` is also the scancode switch's flag; `c+5` marks "Backspace moved the cursor back"; `c+6` is `0x60`, or home's pad when the line is full; `c+7` marks "a letter was typed" (set before the switch, taken off by every case that is not a letter). The comments at the top of `os/cranium.py` explain how each key is handled there.
 
+Row 24's first cells also carry what a line asks for, set by the command tree's cases (milestones 9 and 10): column 0's character (`>`) has 2 taken off for `ls` and 1 for `cat`, so that with `>` taken off it is the disk sector to read first (254, the listing; 255, the table); column 2's colour is 8 for `echo` and for `cat` (for `cat` it is the "look the name up" flag, and the disk code sets it back to 7). Row 23 column 1's character is 1 while a sector waits on the disk to be read into the panel.
+
+### Files
+
+The disk after the program holds read-only files, which the build appends (`DISK_TAIL` in `os/cranium.py`; `tools/build.py`). Each sector holds 256 useful bytes, the low byte of each 16-bit word (ISSUES 1.1.2).
+
+| Sector | Contents |
+|---|---|
+| 0 | boot sector |
+| 1–128 | the program |
+| 129–253 | files, one sector each: 16 zero bytes, then three lines of 80 characters, padded with zeros |
+| 254 | the listing that `ls` shows (written by the build from the table) |
+| 255 | the table: 16 entries of 16 bytes: the name as the input row shows it when typed (1 to 7 characters, `_`, then `` ` `` up to 8 bytes), the start sector, the length in sectors (1), 6 zero bytes |
+
+A read is the command (`0x1F2` = 1, `0x1F4`, `0x1F5` = 0, `0x1F6` = `0xE0`, `0x1F3` = the sector, `0x1F7` = `0x20`), a wait until the status port `0x1F7` reads exactly `0x58` (data waiting; measured in QEMU), then 256 `,` on port `0x1F0`; a sector is always read to its end, since a new command is ignored until it is (ISSUES 1.1.2.2). The bytes are read straight into the cells that use them: `cat` reads the table at row 24, comparing each entry's name with the typed name in place, and then the file's sector straight into the screen, from row 19 column 64 (after the top mark) to the end of row 22: 16 zero bytes, then the three lines. The station for port `0x1F0` is made in each pass of that walk and taken down again (the colour cell becomes `0xF0`, the next character 1), since a standing one would show.
+
 On Enter the line is matched against a table of command words (`commands` in `os/cranium.py`), whole words only: a switch per column, nested like a tree, with the column before as each switch's flag. Columns where several switches can run are shifted down by `0x5F` first (the cursor becomes 0, `a` 2), so the switches count from small numbers, and back afterwards. Adding a command is one entry in that table. The matched case leaves its reply's number in column 1's colour cell; one drain moves it to the panel and one switch there writes the reply.
 
 ### Tools

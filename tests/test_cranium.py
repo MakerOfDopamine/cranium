@@ -403,6 +403,131 @@ class Arguments(ScreenCase):
         self.assertEqual(q.screen_text()[22], "hi")
 
 
+def disk_typing(text, sectors, busy=0, files=None, **kw):
+    """Type text into the OS in the simulator, with the disk's two ports fed for reading these
+    sectors in this order (cranium.disk_inputs)."""
+    inputs = cranium.key_inputs(cranium.scancodes(text))
+    inputs.update(cranium.disk_inputs(sectors, busy=busy, files=files))
+    return run(PROG, inputs=inputs, **kw)
+
+
+def sectors_asked(r):
+    """The sector numbers the program wrote to port 0x1F3, in order."""
+    return [v for port, v in r["out"] if port == 0x1F3]
+
+
+def ide_writes(r):
+    return [o for o in r["out"] if 0x1F0 <= o[0] <= 0x1F7]
+
+
+def shown(name, files=None):
+    """The panel as a file shows it: its three lines, as bytes (a space is 0x20, the rest 0)."""
+    lines = list((files or cranium.FILES)[name])
+    return tuple(line.encode() for line in lines + [""] * (3 - len(lines)))
+
+
+class Files(ScreenCase):
+    """Milestone 10: ls and cat read disk sectors through the IDE ports. The simulator has no disk
+    (ISSUES 1.1.2.4): the tests feed the status and data ports and check which sectors the
+    program asked for; only QEMU proves a whole read."""
+
+    def test_cat_shows_each_file(self):
+        for i, name in enumerate(cranium.FILES):
+            with self.subTest(name=name):
+                r = disk_typing("cat " + name + "\n\x1b", [cranium.TABLE, cranium.FIRST_FILE + i], busy=3)
+                self.assertScreen(r, panel=shown(name))
+                self.assertEqual(sectors_asked(r), [cranium.TABLE, cranium.FIRST_FILE + i])
+
+    def test_the_read_command(self):
+        r = disk_typing("ls\n\x1b", [cranium.LISTING])
+        self.assertEqual(ide_writes(r), [[0x1F2, 1], [0x1F4, 0], [0x1F5, 0], [0x1F6, 0xE0],
+                                         [0x1F3, cranium.LISTING], [0x1F7, 0x20]])
+
+    def test_ls(self):
+        r = disk_typing("ls\n\x1b", [cranium.LISTING], busy=5)
+        self.assertScreen(r, panel=(b"readme  notes  hello",))
+        self.assertEqual(sectors_asked(r), [cranium.LISTING])
+
+    def test_names_that_are_not_files(self):
+        """A prefix of a name, a name with a letter more, a name with a space after it, no name:
+        "?" after reading the table only."""
+        for name in ("read", "readmex", "readme ", " readme", "", "nosuch", "hell", "helloo", "a", "1234567", "readme2"):
+            with self.subTest(name=name):
+                r = disk_typing("cat " + name + "\n\x1b", [cranium.TABLE])
+                self.assertScreen(r, panel=NOT_A_COMMAND)
+                self.assertEqual(sectors_asked(r), [cranium.TABLE])
+
+    def test_the_words_alone_or_near(self):
+        for text in ("cat", "ls ", "lsx", "l", "ca", "catx readme", "ls readme", " ls", "cta readme"):
+            with self.subTest(line=text):
+                r = disk_typing(text + "\n\x1b", [])
+                self.assertScreen(r, panel=NOT_A_COMMAND)
+                self.assertEqual(ide_writes(r), [], "no disk read")
+
+    def test_seven_letters_and_sixteen_files(self):
+        files = {f"file{i:03}": (f"text {i}", "", f"end {i}") for i in range(15)}
+        files["z"] = ("zed",)
+        for name in ("file000", "file014", "file007", "z"):
+            with self.subTest(name=name):
+                k = list(files).index(name)
+                r = disk_typing("cat " + name + "\n\x1b", [cranium.TABLE, cranium.FIRST_FILE + k], files=files)
+                self.assertScreen(r, panel=shown(name, files))
+                self.assertEqual(sectors_asked(r), [cranium.TABLE, cranium.FIRST_FILE + k])
+        r = disk_typing("cat file0000\n\x1b", [cranium.TABLE], files=files)     # 8 letters
+        self.assertScreen(r, panel=NOT_A_COMMAND)
+
+    def test_commands_after_cat_and_ls(self):
+        tl = [cranium.TABLE, cranium.FIRST_FILE]
+        r = disk_typing("cat readme\ncat notes\n\x1b", tl + [cranium.TABLE, cranium.FIRST_FILE + 1])
+        self.assertScreen(r, panel=shown("notes"))
+        r = disk_typing("cat readme\nhelp\n\x1b", tl)
+        self.assertScreen(r, panel=panel(cranium.HELP))
+        r = disk_typing("ls\necho hi\nab\x1b", [cranium.LISTING])
+        self.assertScreen(r, line="ab", panel=("", "", b"hi"))
+        r = disk_typing("cat nosuch\nls\n\x1b", [cranium.TABLE, cranium.LISTING])
+        self.assertScreen(r, panel=(b"readme  notes  hello",))
+        inputs = cranium.key_inputs(cranium.scancodes("cat hello\ntime\n\x1b"))
+        inputs.update(cranium.disk_inputs([cranium.TABLE, cranium.FIRST_FILE + 2]))
+        inputs[0x71] = bytes([0x02, 0x12, 0x34, 0x56])
+        self.assertScreen(run(PROG, inputs=inputs), clock="12:34:56", panel=())   # time empties the panel
+
+    def test_the_layout_on_the_disk(self):
+        tail = cranium.DISK_TAIL
+        self.assertEqual(len(tail), (cranium.TABLE + 1 - cranium.FIRST_FILE) * 512)
+        self.assertEqual(tail[1::2], bytes(len(tail) // 2), "the high byte of every word is 0")
+        table = tail[(cranium.TABLE - cranium.FIRST_FILE) * 512::2]
+        self.assertEqual(table[:16], b"readme_`" + bytes([cranium.FIRST_FILE, 1]) + bytes(6))
+        with self.assertRaises(ValueError):
+            cranium.disk_sectors({"toolongname": ("x",)})
+        with self.assertRaises(ValueError):
+            cranium.disk_sectors({"x": ("a", "b", "c", "d")})
+        with self.assertRaises(ValueError):
+            cranium.disk_sectors({"x": ("y" * 81,)})
+
+    def test_costs(self):
+        ls, ls_n = disk_typing("ls\x1b", [], mem=None), disk_typing("ls\n\x1b", [cranium.LISTING], mem=None)
+        cat, cat_n = (disk_typing("cat readme\x1b", [], mem=None),
+                      disk_typing("cat readme\n\x1b", [cranium.TABLE, cranium.FIRST_FILE], mem=None))
+        busy = disk_typing("ls\n\x1b", [cranium.LISTING], busy=10, mem=None)
+        # measured 18 Dec (simulator): ls 540,425 x86; cat readme 9,715,004 (the lookup 9.1 million);
+        # 1,460 per poll that finds the drive busy
+        self.assertLess(ls_n["x86"] - ls["x86"], 700_000, "Enter with ls")
+        self.assertLess(cat_n["x86"] - cat["x86"], 12_000_000, "Enter with cat readme")
+        self.assertEqual((busy["x86"] - ls_n["x86"]) / 10, 1460, "x86 per busy poll")
+        self.assertLess(len(PROG.code()) - cranium.BOOT_BYTES(PROG), 16_384, "main loop under 16 KB")
+
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_in_qemu(self):
+        img = build.build_image(PROG.code(), "cranium-disk", outdir=TMP, tail=cranium.DISK_TAIL)
+        for keys, want in (("cat readme\n\x1b", shown("readme")), ("ls\n\x1b", (b"readme  notes  hello",)),
+                           ("cat nosuch\n\x1b", NOT_A_COMMAND), ("cat notes\ncat hello\n\x1b", shown("hello"))):
+            with self.subTest(keys=keys):
+                q = qemu.boot(img, keys=cranium.qemu_keys(keys))
+                self.assertTrue(q.halted)
+                self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(panel=want))
+                self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
+
+
 class Clock(ScreenCase):
     def test_time_shows_the_bcd_registers(self):
         r = clock_typing("time\n\x1b", [0x02, 0x12, 0x34, 0x56])
@@ -562,6 +687,7 @@ class Model(ScreenCase):
     def expect(codes, regs):
         letters = {v: k for k, v in cranium.SCANCODES.items()}
         line, reply, clock, mem, status, regs, ext = "", None, "", "", 0, list(regs), False
+        files, shown_panel, sectors = list(cranium.FILES), None, []     # what ls and cat show, and read
         for b in codes:
             if ext:                                 # the byte after 0xE0: nothing, keypad Enter too
                 ext = False
@@ -575,8 +701,18 @@ class Model(ScreenCase):
             elif b == cranium.ESC:
                 break
             elif b == cranium.ENTER:
-                reply = None                        # a command is its whole word, nothing more
-                if line == "time" and regs[0] in (0x02, 0x03, 0x0A, 0x0B):    # register B
+                reply, shown_panel = None, None     # a command is its whole word, nothing more
+                if line == "ls":
+                    shown_panel = (b"  ".join(n.encode() for n in files),)
+                    sectors.append(cranium.LISTING)
+                elif line.startswith("cat "):
+                    sectors.append(cranium.TABLE)
+                    if line[4:] in files:
+                        sectors.append(cranium.FIRST_FILE + files.index(line[4:]))
+                        shown_panel = shown(line[4:])
+                    else:
+                        reply = "?"
+                elif line == "time" and regs[0] in (0x02, 0x03, 0x0A, 0x0B):    # register B
                     clock = "{:02x}:{:02x}:{:02x}".format(*regs[1:4])
                     regs = regs[4:]
                 elif line == "time":
@@ -597,13 +733,15 @@ class Model(ScreenCase):
                 line = ""
                 if status or reply == "halted":
                     break
-        return dict(line=line, panel=panel(reply) if reply else (), status=status, clock=clock, mem=mem)
+        return dict(line=line, panel=shown_panel or (panel(reply) if reply else ()), status=status, clock=clock,
+                    mem=mem, sectors=sectors)
 
     def test_random_sequences(self):
         import random
         letters, words = list(cranium.SCANCODES.values()), ["help", "ver", "time", "mem", "clear", "halt", "reboot", "ha", "xyz", "c", "hel", "r",
                                                     "memo", "verx", "timex", "rebootx",
-                                                    "echo", "echo ", "echo hi", "echo  a1", "echox", "ech"]
+                                                    "echo", "echo ", "echo hi", "echo  a1", "echox", "ech",
+                                                    "ls", "ls ", "cat readme", "cat notes", "cat hello", "cat ", "cat", "cat x"]
         for seed in range(150):
             rng = random.Random(seed)
             codes = []
@@ -628,9 +766,10 @@ class Model(ScreenCase):
                     [int(f"{rng.randrange(n):02d}", 16) for n in (24, 60, 60)]]
             inputs = cranium.key_inputs(codes, idle=rng.randint(0, 2))
             inputs[0x71] = bytes(regs)
+            want = self.expect(codes, regs)
+            inputs.update(cranium.disk_inputs(want.pop("sectors"), busy=rng.randint(0, 2)))
             with self.subTest(seed=seed, codes=bytes(codes).hex(" ")):
-                self.assertScreen(run(PROG, inputs=inputs, mem=None if seed % 2 else START_MEM),
-                                  **self.expect(codes, regs))
+                self.assertScreen(run(PROG, inputs=inputs, mem=None if seed % 2 else START_MEM), **want)
 
     def test_costs_after_the_optimisation_pass(self):
         # measured 16 Dec after ISSUES 1.2.1.1.1-5, 3.2.1.1 and 25: a letter 67,106 x86, Enter

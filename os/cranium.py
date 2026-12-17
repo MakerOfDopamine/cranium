@@ -1,6 +1,6 @@
-"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 9: a small shell with a
-clock, the memory size and a command that takes an argument (echo). The banner also goes to the
-first serial port.
+"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 10: a small shell with a
+clock, the memory size, a command that takes an argument (echo) and read-only files on the disk
+(ls, cat). The banner also goes to the first serial port.
 
 The screen is cleared, with a title on row 0 and a prompt and cursor on row 24. A line goes to
 the debug port, and then a line editor runs. Letters, digits and space typed on the keyboard
@@ -14,6 +14,8 @@ refuses further letters. Enter runs the line as a command and answers in the rep
                                         ("?" if the clock chip is not in BCD, 24-hour mode)
     mem      shows the memory above 1 MB, in KB, in hex, on row 23 (columns 54-57)
     echo x   shows x (the rest of the line after "echo ") on row 22
+    ls       shows the names of the files on the disk (rows 20-22)
+    cat x    shows file x (its three lines, on rows 20-22); "?" if there is no such file
     anything else answers "?"; an empty line empties the panel
 
 A command is its whole word and nothing else: "hel", "helpx", "help " (a trailing space) and
@@ -28,6 +30,14 @@ key probe instead.
 Build and run (never to the default name: a running viewer may have build/disk.img open):
 
     tools/build.py os/cranium.py -o cranium --report && tools/qemu.py build/cranium.img
+
+The files (FILES) go on the disk after the program (DISK_TAIL, which tools/build.py appends):
+sector 129 on, one file each (16 zero bytes, then three lines of 80); sector 254 the listing
+that ls shows, written by the build; sector 255 the table (16 entries: the name as the input
+row shows it, 8 bytes, then the start sector, the length in sectors and 6 zeros). A sector holds
+256 useful bytes, the low byte of each 16-bit word (ISSUES 1.1.2). The OS reads them through the
+IDE ports: the command to 0x1F2-0x1F7, a wait until the status (0x1F7) is exactly 0x58, then
+256 ',' on 0x1F0 (disk(), lookup(), show_file()).
 
 The screen is a form with fixed places (DESIGN.md, "The screen and home"):
 
@@ -129,7 +139,7 @@ PANEL = 20                    # first row of the reply panel
 TOP = (19, 63)                # its colour cell is 0: the top mark, where scans left along the
                               # colour cells stop (wipe_panel(), and files from milestone 10)
 LINE_MAX = 75                 # characters the input line holds: columns 2 to 76
-HELP = "help ver clear time mem halt reboot echo"
+HELP = "help ver clear time mem halt reboot echo ls cat"
 CLOCK = 72                    # row 23 column where hh:mm:ss starts
 MEM = 54                      # row 23 column where the memory size (4 hex digits) starts
 CMOS = 59                     # row 23 columns 59 to 66: the clock chip's working cells
@@ -175,12 +185,99 @@ def key_inputs(codes, idle=0):
     return {0x64: bytes([IDLE] * idle + [IDLE + 1]) * len(codes), 0x60: bytes(codes)}
 
 
+# Milestone 10: files, in disk sectors after the program, read through the IDE ports (ROADMAP.md).
+# A sector holds 256 useful bytes: each ',' on port 0x1F0 gives the low byte of the next 16-bit
+# word, and the high byte is lost (ISSUES 1.1.2), so the build stores one byte per word.
+FIRST_FILE = 129              # the first sector after the 64 KiB program: one file per sector
+LISTING = 254                 # what `ls` shows: a file the build writes from the table
+TABLE = 255                   # the file table: 16 entries of 16 bytes
+ENTRIES, ENTRY = 16, 16
+NAME_CELLS = 8                # a name as the input row shows it: 1 to 7 characters, the cursor, 0x60s
+FILE_LINES, FILE_WIDTH = 3, 80
+FILES = {
+    "readme": ("This file was read from the disk, after the program, through the IDE ports.",
+               "ls lists the files. cat and a name shows one here, three lines of 80 at most.",
+               "The disk is only read: nothing in Cranium writes to it."),
+    "notes": ("Notes",
+              "Every byte of this text sits in the low half of a 16-bit word on the disk.",
+              "Brainfuck reads it with one ',' per byte, straight into the screen."),
+    "hello": ("Hello from a file.",),
+}
+
+
+def name_key(name):
+    """A file's name as the input row shows it once typed: its characters, the cursor, 0x60s."""
+    if not 1 <= len(name) < NAME_CELLS or any(ch == " " or ch not in SCANCODES for ch in name):
+        raise ValueError(f"file name {name!r}: 1 to {NAME_CELLS - 1} letters or digits")
+    return (name.encode() + bytes([CURSOR]) + bytes([BLANK]) * NAME_CELLS)[:NAME_CELLS]
+
+
+def file_text(lines):
+    """A file's sector (256 useful bytes): 16 zero bytes, which land on row 19 after the top
+    mark, then three lines of 80 characters, each padded with zeros (a zero shows as a blank)."""
+    if len(lines) > FILE_LINES or any(len(line) > FILE_WIDTH for line in lines):
+        raise ValueError(f"a file is at most {FILE_LINES} lines of {FILE_WIDTH} characters")
+    if any(not 0x20 <= ord(ch) < 0x7F for line in lines for ch in line):
+        raise ValueError("a file's text is printable ASCII")
+    body = b"".join(line.encode().ljust(FILE_WIDTH, b"\0") for line in lines)
+    return bytes(256 - FILE_LINES * FILE_WIDTH) + body.ljust(FILE_LINES * FILE_WIDTH, b"\0")
+
+
+def listing_lines(names):
+    """The names, two spaces apart, in lines of 80 at most."""
+    lines = [""]
+    for name in names:
+        if lines[-1] and len(lines[-1]) + 2 + len(name) > FILE_WIDTH:
+            lines.append("")
+        lines[-1] += ("  " if lines[-1] else "") + name
+    return lines
+
+
+def disk_sectors(files=None):
+    """{sector: its 256 useful bytes} for the files (name -> lines of text): one sector each from
+    FIRST_FILE on, the table, and the listing that `ls` shows."""
+    files = FILES if files is None else files
+    if len(files) > min(ENTRIES, LISTING - FIRST_FILE):
+        raise ValueError(f"at most {ENTRIES} files")
+    sectors, table = {}, b""
+    for i, (name, lines) in enumerate(files.items()):
+        sectors[FIRST_FILE + i] = file_text(lines)
+        table += name_key(name) + bytes([FIRST_FILE + i, 1]) + bytes(ENTRY - NAME_CELLS - 2)
+    sectors[TABLE] = table.ljust(ENTRIES * ENTRY, b"\0")
+    sectors[LISTING] = file_text(listing_lines(files))
+    return sectors
+
+
+def disk_tail(files=None):
+    """The disk after the program (tools/build.py appends it): sectors FIRST_FILE to TABLE, one
+    useful byte in the low half of each 16-bit word."""
+    sectors = disk_sectors(files)
+    return b"".join(bytes(b for ch in sectors.get(n, bytes(256)) for b in (ch, 0))
+                    for n in range(FIRST_FILE, TABLE + 1))
+
+
+DISK_TAIL = disk_tail()
+DISK_READY = 0x58             # the disk's status while a sector's data waits (measured in QEMU)
+DISK_BUSY = 0xD0              # ... and just after a command
+
+
+def disk_inputs(sectors, busy=0, files=None):
+    """Simulator inputs for reading these sectors in this order: for each, `busy` status reads
+    that find the drive busy, then one that finds the data waiting (port 0x1F7), and its 256
+    bytes (port 0x1F0). The simulator has no disk (ISSUES 1.1.2.4): it cannot tell whether the
+    program asked for these sectors; a test checks the sector numbers written to port 0x1F3."""
+    data = disk_sectors(files)
+    return {0x1F7: bytes([DISK_BUSY] * busy + [DISK_READY]) * len(sectors),
+            0x1F0: b"".join(data.get(n, bytes(256)) for n in sectors)}
+
+
 # What tools/build.py runs in the simulator for the profile and --report: commands typed with
 # idle polls between the key bytes, ending with "halt".
-SIM_INPUTS = {**key_inputs(scancodes("help\nver\ntime\nmem\nhello world 42\b\b43\n\nhalt\n"), idle=3),
-              0x71: bytes([0x02, 0x12, 0x34, 0x56, 0x3C, 0x00])}   # the clock chip: register B
+SIM_INPUTS = {**key_inputs(scancodes("help\nver\ntime\nmem\nhello world 42\b\b43\n\nls\ncat readme\nhalt\n"), idle=3),
+              0x71: bytes([0x02, 0x12, 0x34, 0x56, 0x3C, 0x00]),   # the clock chip: register B
                                                      # (BCD, 24-hour), hours, minutes, seconds (BCD),
                                                      # memory high and low byte
+              **disk_inputs([LISTING, TABLE, FIRST_FILE], busy=2)}   # ls, then cat readme
 
 
 def text_loop(values):
@@ -680,6 +777,8 @@ def build(probe=None):
         "halt": ("halted", stop),
         "reboot": (None, reboot),
         "echo ": (None, lambda: p.add(echo_flag, 1)),   # the text is copied after the reply
+        "ls": (None, lambda: p.add(prompt, -2)),        # sector LISTING (disk())
+        "cat ": (None, lambda: (p.add(prompt, -1), p.add(echo_flag, 1))),   # TABLE, and look the name up
     }
     plan = match_plan([w.rstrip() for w in commands])
     # The reply's number: 0 none, 1 "?" (no command matched), then each reply in the table.
@@ -693,7 +792,13 @@ def build(probe=None):
     if reply_col > 79:
         raise ValueError("a reply is too long for one panel row")
     code = colour[24, 1]                            # 0x07 at rest; the reply's number while a line runs
-    echo_flag = colour[24, 2]                       # 0x07 at rest; 8 when the line is "echo ..."
+    echo_flag = colour[24, 2]                       # 0x07 at rest; 8 when the line is "echo ..." (or
+                                                    # "cat ...": the lookup's flag, see disk())
+    prompt = screen[24, 0]                          # '>' at rest; less the sector to read for ls, cat
+    file_mark = screen[23, 1]                       # 0 at rest; 1 while a sector waits to be shown
+    FILE = len(replies) + 1                         # the reply's number for "show the sector read"
+    if (ord(">") - (256 - LISTING)) & 0xFF != ord(">") - 2 or (ord(">") - (256 - TABLE)) & 0xFF != ord(">") - 1:
+        raise ValueError("ls and cat take 2 and 1 off the prompt: LISTING and TABLE must be 254 and 255")
     panel_code = screen[PANEL + 2, reply_col]       # the number, moved to the panel (0 after the wipe)
 
     def node(prefix):
@@ -732,15 +837,137 @@ def build(probe=None):
         shift(-1)
         node("")
         p.set(screen[24, 2], 1)
+        shift(1)
+        disk()
         p.assume(panel_code, 0)
         p.forget(code)
         p.drain(code, panel_code)
         p.add(code, 0x07)
         p.assume(screen[PANEL + 2, reply_col - 1], 0)
-        p.switch(panel_code, screen[PANEL + 2, reply_col - 1],
-                 {i: (lambda t=t: reply(2, t)) if i else nothing for i, t in enumerate([None] + replies)})
-        shift(1)
+        cases = {i: (lambda t=t: reply(2, t)) if i else nothing for i, t in enumerate([None] + replies)}
+        cases[FILE] = lambda: p.add(file_mark, 1)   # the sector is read after the switch: its
+        p.switch(panel_code, screen[PANEL + 2, reply_col - 1], cases)   # two cells are on row 22
+        show_file()
         echo()
+
+    @p.routine
+    def disk():
+        """ls and cat: read a disk sector through the IDE ports (ROADMAP.md milestone 10). Their
+        cases took 2 or 1 off the prompt's '>' (column 0's character, which no switch of the tree
+        uses), so with '>' taken off it is the sector to read: LISTING (254) for ls, TABLE (255)
+        for cat, 0 for every other line. A loop on it runs a pass per sector: the read command,
+        then a wait until the disk's status is exactly 0x58 (data waiting). For cat (column 2's
+        colour is 8, as for echo) the first pass then looks the typed name up in the table,
+        which reads all 256 bytes and leaves the file's sector, or 0, in the prompt's cell: so
+        the loop runs once for ls, twice for a file that exists, and once for a name that does
+        not. A pass that leaves its sector waiting sets the reply's number to FILE; the lookup
+        sets it to "?" (1). The 256 bytes left waiting are read later, into the panel
+        (show_file()). Every sector is read to its end (ISSUES 1.1.2.2)."""
+        p.add(prompt, -ord(">"))
+        with p.loop(prompt):
+            disk_pass()
+        p.add(prompt, ord(">"))
+
+    def disk_pass():
+        # The word's cells are free once the tree has run (all non-zero, as wipe_line() needs):
+        # column 3's character and colour and column 4's character are a station; the prompt's
+        # cell, column 0's colour and column 1's character (0) are another, for port 0x1F3.
+        x, lo, hi = screen[24, 3], colour[24, 3], screen[24, 4]
+        p.forget(code)
+        p.set(code, FILE)
+        for c in (x, lo, hi):
+            p.forget(c)
+            p.clear(c)
+        p.set(hi, 1)
+
+        def wr(reg, v):
+            p.set(lo, reg & 0xFF)
+            p.set(x, v)
+            p.out(Station(x, reg, "ide"))
+        wr(0x1F2, 1)                                # one sector
+        wr(0x1F4, 0)                                # LBA bits 8 to 23: 0
+        wr(0x1F5, 0)
+        wr(0x1F6, 0xE0)                             # LBA mode, the first drive
+        p.assume(colour[24, 0], 0x07)               # the prompt's colour (the simulator checks)
+        p.set(colour[24, 0], 0xF3)
+        p.set(screen[24, 1], 1)
+        p.out(Station(prompt, 0x1F3, "sector"))     # LBA bits 0 to 7: the sector
+        p.set(colour[24, 0], 0x07)
+        p.set(screen[24, 1], 0)
+        p.clear(prompt)
+        wr(0x1F7, 0x20)                             # read
+        p.set(x, 1)
+        with p.loop(x):                             # until the status is exactly 0x58
+            p.inp(Station(x, 0x1F7, "ide status"))
+            p.add(x, -DISK_READY)
+        p.add(echo_flag, -0x07)
+        with p.when(echo_flag):
+            lookup(x, lo)
+        p.add(echo_flag, 0x07)
+        for c in (x, lo, hi):
+            p.set(c, 1)
+
+    @p.routine
+    def lookup(x, lo):
+        """The typed name (columns 6 to 13: 1 to 7 characters, the cursor, 0x60s) against the
+        table's 16 entries, as the sector is read. Per cell: the entry's byte is read into x and
+        drained out of the name cell and into T; the name cell is drained into x and T. Now x is
+        typed - entry, T the typed character and the name cell 0; any x left over is a miss; T
+        goes back. After 8 cells the entry's start sector is read and added to the prompt's cell,
+        unless it missed; 7 more reads end the entry. 16 x 16 = 256: the sector is read to its
+        end. Prototype: ROADMAP.md appendix 2."""
+        miss, cnt, sec, T = screen[24, 2], colour[24, 4], screen[24, 5], colour[24, 5]
+        names = [screen[24, 6 + i] for i in range(NAME_CELLS)]
+        for c in (miss, cnt, sec, T):
+            p.forget(c)
+            p.clear(c)
+        p.set(lo, 0xF0)
+        disk = Station(x, 0x1F0, "disk")
+        p.set(code, 1)                              # "?" unless the name is found
+        p.set(cnt, ENTRIES)
+        for a in names:
+            p.forget(a)
+        with p.loop(cnt):
+            p.add(cnt, -1)
+            for a in names:
+                p.inp(disk)
+                p.drain(x, [(a, -1), (T, 1)])
+                p.drain(a, [x, T])                  # x = typed - entry, T = typed, a = 0
+                with p.when(x):
+                    p.add(miss, 1)
+                p.drain(T, a)
+            p.inp(disk)                             # the entry's start sector
+            with p.when(miss):
+                p.clear(x)
+            p.drain(x, sec)
+            for _ in range(ENTRY - NAME_CELLS - 1):
+                p.inp(disk)
+            p.forget(x)
+            p.clear(x)
+        p.drain(sec, prompt)
+        for c in (miss, cnt, sec, T):
+            p.set(c, 1)
+
+    @p.routine
+    def show_file():
+        """After the reply switch, if its FILE case set the mark: the sector waiting on the disk
+        goes straight into the screen. From the top mark, a walk right along the colour cells
+        makes each pass's own station for port 0x1F0 (the colour cell 0xF0, the next character
+        1), reads into the character cell, and puts the two back (0x07, 0). It stops on row 23
+        column 0's colour after exactly 256 reads: 16 zero bytes on row 19, then the panel."""
+        with p.when(file_mark):
+            p.goto(colour[PANEL + 2, 79])
+            p.scan(-2, lands_at=colour[TOP])
+            p.goto(colour[TOP] + 2)
+            with p.walk(2, lands_at=colour[PANEL + 3, 0],
+                        writes=[(screen[TOP].addr + 2, screen[PANEL + 3, 0].addr)]) as at:
+                p.assume(at, 0x07)
+                p.assume(at + 1, 0)
+                p.set(at, 0xF0)
+                p.set(at + 1, 1)
+                p.inp(Station(at - 1, 0x1F0, "file"))
+                p.set(at, 0x07)
+                p.set(at + 1, 0)
 
     @p.routine
     def echo():

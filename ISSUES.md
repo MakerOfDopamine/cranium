@@ -19,14 +19,17 @@ If interrupts stay on, the BIOS IRQ1 handler consumes bytes from port `0x60` bef
 So brainfuck can load from disk as `DESIGN.md` plans, but only data stored one useful byte per two disk bytes. Writing through `.` is untested and probably has the mirror problem. Other choices: a device with a byte-wide data port (floppy controller, serial port), or a word-wide `,`/`.` in the interpreter. Not needed until Cranium loads something from disk.
 
 Decided (17 Dec, the user): data stored one useful byte per two disk bytes is acceptable. `ROADMAP.md` milestone 10 plans the file table and `ls`/`cat` on that. Measured again in QEMU (17 Dec, throwaway probes): a read of one sector from brainfuck works, for sector 0 and for sectors past the program; sector 0 again read `EA 7C 00 C0`. Not built yet. Writing is still untested.
+Built (18 Dec, milestone 10): `ls` and `cat` read sectors 254, 255 and 129 on, stored one useful byte per word, in QEMU (`tests/test_cranium.py`, `Files`; 20 runs of 20 of `cat readme` in a batch). Writing is still untested.
 
-#### 1.1.2.1: Disk data must be waited for: read too early, port `0x1F0` gives `0x00` and the sector arrives shifted [Open]
+#### 1.1.2.1: Disk data must be waited for: read too early, port `0x1F0` gives `0x00` and the sector arrives shifted [Resolved]
 
 Measured in QEMU (17 Dec): the status port `0x1F7` reads `0x50` idle, `0xD0` (busy) for a while after the read command `0x20`, `0x58` while data waits, and `0x50` after the 256th word. Reading `0x1F0` while the status is not `0x58` gives `0x00` and takes nothing: in one run the first 5 reads gave 0 and the sector's bytes followed, 5 places late. In a two-sector read the drive is busy again between the sectors (8 reads gave 0 there). How long it is busy is real time in QEMU, so a program without the wait can pass by luck. Planned (`ROADMAP.md` milestone 10): poll until the status is exactly `0x58` before a sector's first byte. The values are QEMU's only.
+Done (18 Dec): `disk_pass()` in `os/cranium.py` polls port `0x1F7` until it reads exactly `0x58` after each read command, at row 24, before any byte is read (1,460 x86 per poll that finds the drive busy, simulator). The table's bytes are then read at once by the lookup, and a file's bytes later, after the reply switch, with no further check. The values are still QEMU's only (1.1.2.5).
 
 #### 1.1.2.2: A new disk command is ignored until all 256 words of the sector are read [Open]
 
 Measured in QEMU (17 Dec): after 10 of the 256 reads, a read command for another sector changed nothing: the status stayed `0x58` and the old sector's words kept coming. So a file cannot be left half read; milestone 10 lays sectors out so that every read takes exactly 256 bytes.
+Built that way (18 Dec): the lookup reads 16 entries of 16 bytes, and the walk into the panel reads 16 bytes on row 19 and 240 on rows 20 to 22. `cat` twice in a row and `cat` after a name that is not a file work in QEMU and in the simulator.
 
 #### 1.1.2.3: `tools/build.py` cannot put anything on the disk after the 64 KiB program [Resolved]
 
@@ -40,6 +43,7 @@ Its `,` has one queue of bytes per port. A test feeds port `0x1F7` (status) and 
 #### 1.1.2.5: With no disk at ports `0x1F0`–`0x1F7` the planned wait would never end [Open]
 
 The wait of milestone 10 polls until the status is exactly `0x58`. A machine with no IDE disk there (or one that shows other status values) would hang in `ls` and `cat`, and Esc is not looked at meanwhile. The same kind of risk as the keyboard's (19). Not built yet; accepted as the default in `OPEN-QUESTIONS.md` 47.
+Built as planned (18 Dec): the wait in `disk_pass()` polls for exactly `0x58`; with no disk, `ls` and `cat` hang.
 
 ### 1.1.3: `.` and `,` read the port number wrongly at a 64 KiB boundary [Open]
 
