@@ -59,13 +59,18 @@ def debug_text(r):
     return bytes(v for port, v in r["out"] if port == DEBUG_PORT).decode()
 
 
-def expected_screen(line="", panel=(), cursor_colour=0x07, clock="", mem=""):
+def expected_screen(line="", panel=(), cursor_colour=0x07, clock="", mem="", answer=None):
     """The whole screen as it should be: title, panel rows (texts), the input row holding `line`,
-    and the clock's and the memory size's text on row 23."""
+    and the clock's, the memory size's and calc's answer (a number) on row 23."""
     s = bytearray([0, 0x07] * 2000)
     r23 = 23 * 160
     for col in (cranium.CMOS, cranium.CMOS + 1, cranium.CMOS + 3, cranium.CMOS + 5, cranium.CMOS + 7):
         s[r23 + 2 * col + 1] = 0                  # the clock chip's working cells, black on black
+    for col in range(cranium.ANSWER + 3, cranium.ANSWER + 6):
+        s[r23 + 2 * col + 1] = 0                  # calc's countdowns' zero cells, black on black
+    if answer is not None:                        # right-aligned; leading zeros are blank (0)
+        for i, ch in enumerate(f"{answer:>3}"):
+            s[r23 + 2 * (cranium.ANSWER + i)] = 0 if ch == " " else ord(ch)
     s[r23 + 2 * (cranium.CMOS + 1)] = 0x70
     for i, ch in enumerate(clock):
         s[r23 + 2 * (cranium.CLOCK + i)] = ord(ch)
@@ -317,7 +322,7 @@ class Shell(ScreenCase):
 
     def test_the_program_runs_its_own_inputs(self):
         r = run(PROG, inputs=cranium.SIM_INPUTS)
-        self.assertScreen(r, panel=panel("halted"), clock="12:34:56", mem="3C00")
+        self.assertScreen(r, panel=panel("halted"), clock="12:34:56", mem="3C00", answer=14)
 
     def test_costs(self):
         esc = typing("\x1b", mem=None)
@@ -528,6 +533,90 @@ class Files(ScreenCase):
                 self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
 
 
+def calc_value(expr):
+    """What calc shows for an expression: its own machine, in Python (ROADMAP.md milestone 11).
+    None for "?"."""
+    acc, term, num = 0, 1, 0
+    for ch in expr + "_":
+        if ch.isdigit():
+            num = (num * 10 + int(ch)) % 256
+        elif ch in "*x+-_":
+            term, num = term * num % 256, 0
+            if ch in "+-_":
+                acc, term = (acc + term) % 256, (255 if ch == "-" else 1)
+        else:
+            return None
+    return acc
+
+
+class Calc(ScreenCase):
+    """Milestone 11: calc works out + - * (and x for times) on numbers 0 to 255, wrapping, with
+    * first, and shows the answer on row 23 until the next calc."""
+    EXPRESSIONS = {"2+3*4": 14, "7": 7, "": 0, "10*10+5": 105, "255": 255, "9-4": 5, "2*3*4+5*6-1": 53,
+                   "100+100+100": 44, "3-5": 254, "12*12": 144, "2+x": 2, "200-45*3": 65, "15*17": 255,
+                   "2x3": 6, "2*-3": 253, "-3": 253, "256": 0, "0": 0, "99": 99, "1+": 1, "+": 0,
+                   "2+a": None, "12a3": None, "1 + 2": None, "a": None}
+
+    def test_expressions(self):
+        for expr, want in self.EXPRESSIONS.items():
+            with self.subTest(expr=expr):
+                self.assertEqual(calc_value(expr), want, "the test's own model")
+                r = typing("calc " + expr + "\n\x1b")
+                if want is None:
+                    self.assertScreen(r, panel=NOT_A_COMMAND)
+                else:
+                    self.assertScreen(r, answer=want)
+
+    def test_a_long_expression(self):
+        expr = "1+2*3-4+5*6*7+8-9+" * 3 + "123"           # 57 characters
+        self.assertEqual(len("calc " + expr), 62)
+        self.assertScreen(typing("calc " + expr + "\n\x1b"), answer=calc_value(expr))
+        full = "9" * (cranium.LINE_MAX - 5)                   # a full line: 70 nines
+        self.assertScreen(typing("calc " + full + "\n\x1b"), answer=calc_value(full))
+
+    def test_the_word_alone_and_near_words(self):
+        for text in ("calc", "calcx", "cal", "calc2", "cal 2", "clac 2"):
+            with self.subTest(line=text):
+                self.assertScreen(typing(text + "\n\x1b"), panel=NOT_A_COMMAND)
+
+    def test_the_answer_stays_until_the_next_calc(self):
+        inputs = cranium.key_inputs(cranium.scancodes("calc 6*7\ntime\nver\ncalc 2+a\n\x1b"))
+        inputs[0x71] = bytes([0x02, 0x12, 0x34, 0x56])
+        self.assertScreen(run(PROG, inputs=inputs), answer=42, clock="12:34:56", panel=NOT_A_COMMAND)
+        self.assertScreen(typing("calc 255\ncalc 1\n\x1b"), answer=1)
+        self.assertScreen(typing("calc 100\nhelp\ncalc 9\nab\x1b"), answer=9, line="ab")
+
+    def test_the_new_keys(self):
+        # the keypad's + - * type themselves; the main '-' (0x0C) types '-', '=' (0x0D) types '+'
+        codes = cranium.scancodes("calc 9") + [0x0D, 0x8D] + cranium.scancodes("1") + [0x0C, 0x8C] + \
+            cranium.scancodes("2*3")
+        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes + [0x01])), line="calc 9+1-2*3")
+        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes + cranium.scancodes("\n\x1b"))), answer=4)
+        self.assertScreen(typing("+-*x\x1b"), line="+-*x")
+        self.assertScreen(typing("help+\n\x1b"), panel=NOT_A_COMMAND)
+
+    def test_costs(self):
+        # measured 18 Dec (simulator): Enter with calc 2+3*4 535,024 x86; calc 200-45*3 3,419,721
+        # (the dearest of the expressions: a product started at 255 runs its loop 255 times)
+        for expr, most in (("2+3*4", 700_000), ("200-45*3", 4_000_000)):
+            t, tn = typing("calc " + expr + "\x1b", mem=None), typing("calc " + expr + "\n\x1b", mem=None)
+            self.assertLess(tn["x86"] - t["x86"], most, expr)
+        self.assertLess(len(PROG.code()) - cranium.BOOT_BYTES(PROG), 16_384, "main loop under 16 KB")
+
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_in_qemu(self):
+        img = build.build_image(PROG.code(), "cranium", outdir=TMP)
+        q = qemu.boot(img, keys=["c", "a", "l", "c", "spc", "2", "kp_add", "3", "kp_multiply", "4", "ret", "esc"])
+        self.assertTrue(q.halted)
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(answer=14))
+        self.assertEqual(q.screen_text()[23][cranium.ANSWER:cranium.ANSWER + 3], " 14")
+        q = qemu.boot(img, keys=["c", "a", "l", "c", "spc", "9", "equal", "1", "minus", "2", "kp_subtract", "3", "x",
+                                 "2", "ret", "esc"])     # 9+1-2-3x2
+        self.assertTrue(q.halted)
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(answer=2))
+        self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
+
+
 class Clock(ScreenCase):
     def test_time_shows_the_bcd_registers(self):
         r = clock_typing("time\n\x1b", [0x02, 0x12, 0x34, 0x56])
@@ -686,7 +775,9 @@ class Model(ScreenCase):
     @staticmethod
     def expect(codes, regs):
         letters = {v: k for k, v in cranium.SCANCODES.items()}
+        letters.update(cranium.KEYS_ALSO)
         line, reply, clock, mem, status, regs, ext = "", None, "", "", 0, list(regs), False
+        answer = None
         files, shown_panel, sectors = list(cranium.FILES), None, []     # what ls and cat show, and read
         for b in codes:
             if ext:                                 # the byte after 0xE0: nothing, keypad Enter too
@@ -702,7 +793,12 @@ class Model(ScreenCase):
                 break
             elif b == cranium.ENTER:
                 reply, shown_panel = None, None     # a command is its whole word, nothing more
-                if line == "ls":
+                if line.startswith("calc "):
+                    if calc_value(line[5:]) is None:
+                        reply = "?"
+                    else:
+                        answer = calc_value(line[5:])
+                elif line == "ls":
                     shown_panel = (b"  ".join(n.encode() for n in files),)
                     sectors.append(cranium.LISTING)
                 elif line.startswith("cat "):
@@ -734,14 +830,16 @@ class Model(ScreenCase):
                 if status or reply == "halted":
                     break
         return dict(line=line, panel=shown_panel or (panel(reply) if reply else ()), status=status, clock=clock,
-                    mem=mem, sectors=sectors)
+                    mem=mem, sectors=sectors, answer=answer)
 
     def test_random_sequences(self):
         import random
         letters, words = list(cranium.SCANCODES.values()), ["help", "ver", "time", "mem", "clear", "halt", "reboot", "ha", "xyz", "c", "hel", "r",
                                                     "memo", "verx", "timex", "rebootx",
                                                     "echo", "echo ", "echo hi", "echo  a1", "echox", "ech",
-                                                    "ls", "ls ", "cat readme", "cat notes", "cat hello", "cat ", "cat", "cat x"]
+                                                    "ls", "ls ", "cat readme", "cat notes", "cat hello", "cat ", "cat", "cat x",
+                                                    "calc 2+3*4", "calc 2+a", "calc ", "calc", "calc 7x8-9", "calc -1"]
+        letters += list(cranium.KEYS_ALSO)
         for seed in range(150):
             rng = random.Random(seed)
             codes = []
@@ -774,12 +872,16 @@ class Model(ScreenCase):
     def test_costs_after_the_optimisation_pass(self):
         # measured 16 Dec after ISSUES 1.2.1.1.1-5, 3.2.1.1 and 25: a letter 67,106 x86, Enter
         # on an empty line 193,317, boot to Esc 8,141,078. Headroom for later milestones.
+        # 18 Dec, milestones 9 to 11 (simulator): a letter 68,586, Enter on an empty line
+        # 283,357, boot to Esc 8,174,805. Every byte outside the key loop costs about 10 x86 per
+        # Enter, and the two room-making changes about 21,000 (ISSUES 1.2.1.1.9), so the limit
+        # for Enter was raised from 260,000 to 300,000 (OPEN-QUESTIONS 56); the others are as they were.
         esc = typing("\x1b", mem=None)
         a = typing("a\x1b", mem=None)
         enter = typing("\n\x1b", mem=None)
         self.assertLess(esc["x86"], 8_500_000, "boot, then Esc")
         self.assertLess(a["x86"] - esc["x86"], 90_000, "a letter: press and release")
-        self.assertLess(enter["x86"] - esc["x86"], 260_000, "Enter on an empty line")
+        self.assertLess(enter["x86"] - esc["x86"], 300_000, "Enter on an empty line")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_keys_sent_with_no_gap(self):

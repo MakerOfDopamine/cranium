@@ -74,7 +74,7 @@ So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 u
 | row 0 | title |
 | rows 1–19 | free; row 19 column 63's colour cell is 0: the top mark, where scans left along the panel's colour cells stop |
 | rows 20–22 | reply panel |
-| row 23 | column 0's colour cell is 0: the end mark for wiping the panel. Columns 54–57: the memory size (`mem`). Columns 59–66: the clock chip's station and counters, black on black. Columns 72–79: the clock (`time`) |
+| row 23 | column 0's colour cell is 0: the end mark for wiping the panel. Column 1's character is 1 while a disk sector waits to be shown. Columns 45–47: `calc`'s answer; columns 48–53 its working cells (the colour cells of 48–50 are 0, black on black). Columns 54–57: the memory size (`mem`). Columns 59–66: the clock chip's station and counters, black on black. Columns 72–79: the clock (`time`) |
 | row 24 | input: `>` in column 0, a zero character in column 1 (the stop mark; its colour cell, `0x07` at rest, holds the reply's number while a line runs), text from column 2 (column 2's colour cell, `0x07` at rest, is 8 while an `echo` waits for the reply to be written) |
 | `0xB8FA0` on | home |
 
@@ -96,7 +96,9 @@ The keyboard is polled, not interrupt-driven. At boot, before the first poll, th
 
 Around the cursor's character cell `c` on row 24: `c+1` (its colour) is where the key is read; `c+2`, `c+3` are the station's port (`0x60`, 0), and `c+3` is also the scancode switch's flag; `c+5` marks "Backspace moved the cursor back"; `c+6` is `0x60`, or home's pad when the line is full; `c+7` marks "a letter was typed" (set before the switch, taken off by every case that is not a letter). The comments at the top of `os/cranium.py` explain how each key is handled there.
 
-Row 24's first cells also carry what a line asks for, set by the command tree's cases (milestones 9 and 10): column 0's character (`>`) has 2 taken off for `ls` and 1 for `cat`, so that with `>` taken off it is the disk sector to read first (254, the listing; 255, the table); column 2's colour is 8 for `echo` and for `cat` (for `cat` it is the "look the name up" flag, and the disk code sets it back to 7). Row 23 column 1's character is 1 while a sector waits on the disk to be read into the panel.
+Row 24's first cells also carry what a line asks for, set by the command tree's cases (milestones 9 and 10): column 0's character (`>`) has 2 taken off for `ls` and 1 for `cat`, so that with `>` taken off it is the disk sector to read first (254, the listing; 255, the table); column 0's colour is 8 for `calc`; column 2's colour is 8 for `echo` and for `cat` (for `cat` it is the "look the name up" flag, and the disk code sets it back to 7). Row 23 column 1's character is 1 while a sector waits on the disk to be read into the panel.
+
+`calc` (milestone 11) pulls its expression through one cell, the window (row 24 column 7, the argument's first character): each step runs one switch on the window, then a walk along the colour cells moves every character from column 8 to the cursor one column left. Its numbers (the sum, the product, the number being typed, flags) live in the word's own cells, columns 1 to 7, right beside the window, and are set back to non-zero when it is done. The answer (0 to 255) is drained to row 23 and counted down into three digit cells, as the clock's digits are.
 
 ### Files
 

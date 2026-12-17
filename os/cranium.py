@@ -1,9 +1,10 @@
-"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 10: a small shell with a
-clock, the memory size, a command that takes an argument (echo) and read-only files on the disk
-(ls, cat). The banner also goes to the first serial port.
+"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 11: a small shell with a
+clock, the memory size, a command that takes an argument (echo), read-only files on the disk
+(ls, cat) and a calculator (calc). The banner also goes to the first serial port.
 
 The screen is cleared, with a title on row 0 and a prompt and cursor on row 24. A line goes to
-the debug port, and then a line editor runs. Letters, digits and space typed on the keyboard
+the debug port, and then a line editor runs. Letters, digits, space and + - * (the keypad's,
+and the main '-' and '=' keys: '=' types '+', as there is no Shift) typed on the keyboard
 appear at the cursor, and Backspace takes the last one back. A full line (75 characters)
 refuses further letters. Enter runs the line as a command and answers in the reply panel
 (row 22):
@@ -16,6 +17,8 @@ refuses further letters. Enter runs the line as a command and answers in the rep
     echo x   shows x (the rest of the line after "echo ") on row 22
     ls       shows the names of the files on the disk (rows 20-22)
     cat x    shows file x (its three lines, on rows 20-22); "?" if there is no such file
+    calc x   works out x (digits, + - * and x for times, * first; numbers 0 to 255, wrapping) and
+             shows it on row 23 (columns 45-47) until the next calc; "?" for anything else
     anything else answers "?"; an empty line empties the panel
 
 A command is its whole word and nothing else: "hel", "helpx", "help " (a trailing space) and
@@ -139,8 +142,9 @@ PANEL = 20                    # first row of the reply panel
 TOP = (19, 63)                # its colour cell is 0: the top mark, where scans left along the
                               # colour cells stop (wipe_panel(), and files from milestone 10)
 LINE_MAX = 75                 # characters the input line holds: columns 2 to 76
-HELP = "help ver clear time mem halt reboot echo ls cat"
+HELP = "help ver clear time mem halt reboot echo ls cat calc"
 CLOCK = 72                    # row 23 column where hh:mm:ss starts
+ANSWER = 45                   # row 23 columns 45 to 47: calc's answer; 48 to 53 its working cells
 MEM = 54                      # row 23 column where the memory size (4 hex digits) starts
 CMOS = 59                     # row 23 columns 59 to 66: the clock chip's working cells
 STRIDE = 4399                 # the walk to the screen: cells per step
@@ -157,12 +161,15 @@ SCANCODES = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "
              "a": 0x1E, "s": 0x1F, "d": 0x20, "f": 0x21, "g": 0x22, "h": 0x23, "j": 0x24,
              "k": 0x25, "l": 0x26,
              "z": 0x2C, "x": 0x2D, "c": 0x2E, "v": 0x2F, "b": 0x30, "n": 0x31, "m": 0x32,
-             " ": 0x39}
+             " ": 0x39,
+             "+": 0x4E, "-": 0x4A, "*": 0x37}        # the keypad's + - * (milestone 11, calc)
+KEYS_ALSO = {0x0C: "-", 0x0D: "+"}  # the main '-' key, and '=' (the shell has no Shift: it types '+')
 ESC, BACKSPACE, ENTER = 0x01, 0x0E, 0x1C
 EXTENDED = 0xE0                # the prefix of the keys outside the typewriter keys
 KEY_OFFSET = 0x20              # added to a key byte before the switch: 0xE0 becomes 0
 # QEMU's names for the keys, for the monitor's sendkey (tools/qemu.py boot(keys=...))
-QEMU_KEYS = {" ": "spc", "\b": "backspace", "\n": "ret", "\x1b": "esc"}
+QEMU_KEYS = {" ": "spc", "\b": "backspace", "\n": "ret", "\x1b": "esc",
+             "+": "kp_add", "-": "kp_subtract", "*": "kp_multiply"}
 
 
 def scancodes(text):
@@ -273,7 +280,8 @@ def disk_inputs(sectors, busy=0, files=None):
 
 # What tools/build.py runs in the simulator for the profile and --report: commands typed with
 # idle polls between the key bytes, ending with "halt".
-SIM_INPUTS = {**key_inputs(scancodes("help\nver\ntime\nmem\nhello world 42\b\b43\n\nls\ncat readme\nhalt\n"), idle=3),
+SIM_INPUTS = {**key_inputs(scancodes("help\nver\ntime\nmem\nhello world 42\b\b43\n\nls\ncat readme\ncalc 2+3*4\nhalt\n"),
+                            idle=3),
               0x71: bytes([0x02, 0x12, 0x34, 0x56, 0x3C, 0x00]),   # the clock chip: register B
                                                      # (BCD, 24-hour), hours, minutes, seconds (BCD),
                                                      # memory high and low byte
@@ -445,6 +453,9 @@ def build(probe=None):
             p.set(colour[23, col], 0)
         p.assume(screen[23, CMOS + 1], 0)
         p.set(screen[23, CMOS + 1], 0x70)
+        for col in (ANSWER + 3, ANSWER + 4, ANSWER + 5):   # calc's countdowns: kit.test's zero cells
+            p.assume(colour[23, col], 0x07)
+            p.set(colour[23, col], 0)
 
     @p.routine
     def say(text):
@@ -579,6 +590,7 @@ def build(probe=None):
     def key():
         p.inp(Station(cur + 1, 0x60, "key"))
         cases = {sc: typed(ch) for ch, sc in SCANCODES.items()}
+        cases.update({sc: typed(ch) for sc, ch in KEYS_ALSO.items()})
         cases[ESC] = at_home(alive)
         cases[ENTER] = at_home(entered)
         cases[BACKSPACE] = backspace
@@ -779,10 +791,11 @@ def build(probe=None):
         "echo ": (None, lambda: p.add(echo_flag, 1)),   # the text is copied after the reply
         "ls": (None, lambda: p.add(prompt, -2)),        # sector LISTING (disk())
         "cat ": (None, lambda: (p.add(prompt, -1), p.add(echo_flag, 1))),   # TABLE, and look the name up
+        "calc ": ("?", lambda: p.add(calc_flag, 1)),    # "?" unless the expression ends well
     }
     plan = match_plan([w.rstrip() for w in commands])
     # The reply's number: 0 none, 1 "?" (no command matched), then each reply in the table.
-    replies = ["?"] + [r for r, _ in commands.values() if r is not None]
+    replies = ["?"] + [r for r, _ in commands.values() if r not in (None, "?")]
     words = [w.rstrip() for w in commands]
     if HELP.split() != sorted(HELP.split(), key=words.index) or set(HELP.split()) != set(words) - {""}:
         raise ValueError("HELP must list every command in `commands`, in the same order")
@@ -795,6 +808,7 @@ def build(probe=None):
     echo_flag = colour[24, 2]                       # 0x07 at rest; 8 when the line is "echo ..." (or
                                                     # "cat ...": the lookup's flag, see disk())
     prompt = screen[24, 0]                          # '>' at rest; less the sector to read for ls, cat
+    calc_flag = colour[24, 0]                       # the prompt's colour: 0x07 at rest, 8 for "calc ..."
     file_mark = screen[23, 1]                       # 0 at rest; 1 while a sector waits to be shown
     FILE = len(replies) + 1                         # the reply's number for "show the sector read"
     if (ord(">") - (256 - LISTING)) & 0xFF != ord(">") - 2 or (ord(">") - (256 - TABLE)) & 0xFF != ord(">") - 1:
@@ -838,6 +852,10 @@ def build(probe=None):
         node("")
         p.set(screen[24, 2], 1)
         shift(1)
+        p.add(calc_flag, -0x07)
+        with p.when(calc_flag):
+            calc()
+        p.add(calc_flag, 0x07)
         disk()
         p.assume(panel_code, 0)
         p.forget(code)
@@ -849,6 +867,168 @@ def build(probe=None):
         p.switch(panel_code, screen[PANEL + 2, reply_col - 1], cases)   # two cells are on row 22
         show_file()
         echo()
+
+    # calc's machine: the word's cells, right beside the window (column 7, the argument's first
+    # character), all non-zero again when it is done, as wipe_line() needs
+    acc, r = screen[24, 2], colour[24, 2]           # the sum so far; a spare (column 2's colour: 7 again after)
+    tmp, num = screen[24, 3], colour[24, 3]         # a spare; the number being typed
+    term, f_sub = screen[24, 4], colour[24, 4]      # the product so far; "a '-' was read"
+    f_add, f_op = screen[24, 5], colour[24, 5]      # "add the term"; "an operator was read"
+    dig, go = screen[24, 6], colour[24, 6]          # the digit read; "go on" (the loop's cell)
+    window, wflag = screen[24, 7], colour[24, 7]    # the window; the switch's flag
+    ended = screen[24, 1]                           # "the expression ended well" (column 1's zero)
+    machine = (acc, r, tmp, num, term, f_sub, f_add, f_op, dig, go, wflag)
+
+    @p.routine
+    def calc():
+        """calc's expression (ROADMAP.md milestone 11; prototype in its appendix 2) is pulled through
+        one cell, the window (column 7), and the machine does not move: each step runs one switch
+        on the window, then moves every character from column 8 to the cursor one column left.
+        When the window holds the cursor, the expression is done. Precedence without a stack:
+        num is the number being typed, term the product so far, acc the sum so far. A digit d:
+        num = num * 10 + d. '*' (or 'x'): term = term * num, num = 0. '+', '-' and the end: the
+        same, then acc = acc + term, and term starts again at 1, or at 255 after a '-' (cells
+        wrap at 256, so multiplying by 255 subtracts). Anything else stops it with "?". The
+        answer goes to row 23 (show_answer())."""
+        for c in machine:
+            p.forget(c)
+            p.clear(c)
+        p.set(term, 1)
+        p.set(go, 1)
+        with p.loop(go):
+            p.add(go, -1)
+            calc_step()
+            p.forget(go)
+            with p.when(go):
+                pull()
+                p.add(f_op, 1)
+            p.drain(f_op, go)
+            p.forget(go)
+        p.forget(ended)
+        with p.when(ended):
+            show_answer()
+            p.add(code, -1)                         # no reply ("?" was 1)
+            p.add(window, CURSOR - 1)
+        p.add(window, 1)                            # used up by the switch: the cursor, or not 0
+        for c in machine:
+            p.set(c, 0x07 if c in (r, wflag) else 1)
+
+    def calc_step():
+        def digit(d):
+            return lambda: (p.add(dig, d), p.add(go, 1))
+
+        def op(add, sub):
+            def case():
+                p.add(go, 1)
+                p.add(f_op, 1)
+                if add:
+                    p.add(f_add, 1)
+                if sub:
+                    p.add(f_sub, 1)
+            return case
+
+        def end():
+            p.add(f_op, 1)
+            p.add(f_add, 1)
+            p.add(ended, 1)
+        cases = {ord(str(d)): digit(d) for d in range(10)}
+        cases[ord("*")] = cases[ord("x")] = op(False, False)
+        cases[ord("+")] = op(True, False)
+        cases[ord("-")] = op(True, True)
+        cases[CURSOR] = end
+        p.forget(window)
+        p.switch(window, wflag, cases)
+        for c in (dig, go, f_op, f_add, f_sub, ended):
+            p.forget(c)
+        with p.when(f_op):                          # term = term * num; num = 0
+            p.forget(num)
+            p.forget(term)
+            p.forget(r)
+            with p.loop(term):
+                p.add(term, -1)
+                p.drain(num, [tmp, r])
+                p.drain(tmp, num)
+            p.clear(num)
+            p.drain(r, term)
+        with p.when(f_add):                         # acc = acc + term; term = 1
+            p.forget(term)
+            p.forget(acc)
+            p.drain(term, acc)
+            p.add(term, 1)
+        with p.when(f_sub):                         # term = 255: the next product is subtracted
+            p.add(term, -2)
+        p.forget(num)
+        p.forget(tmp)
+        p.drain(num, [(tmp, 10)])                   # num = num * 10 + dig
+        p.drain(tmp, num)
+        p.drain(dig, num)
+
+    @p.routine
+    def pull():
+        """Every character from column 8 to the cursor moves one column left, by a walk along
+        the colour cells that stops on the 0 after the cursor's; the old cursor cell becomes an
+        empty one (0x60, colour 0), and a scan left along the colours comes back to the
+        window's (0 while calc runs)."""
+        after = Cell("after", 0, "after the cursor")
+        p.goto(colour[24, 8])
+        with p.walk(2, lands_at=after, writes=[(screen[24, 7].addr, HOME)]) as at:
+            p.drain(at - 1, at - 3)
+        p.assume(after - 3, 0)
+        p.set(after - 3, BLANK)
+        p.assume(after - 2, 0x07)
+        p.set(after - 2, 0)
+        p.goto(after - 4)
+        p.scan(-2, lands_at=wflag)
+
+    @p.routine
+    def show_answer():
+        """acc, 0 to 255, as decimal on row 23 (columns 45 to 47), where it stays until the next
+        calc, as the clock does: drained to row 23 and counted down into three digit cells, with
+        a countdown of 10 per digit (kit.test() needs the two cells after each at 0: their
+        colours are 0 from boot). Leading zeros are blank: the tens and hundreds start at 0 and
+        get '0' added at their first carry."""
+        h, t, o = (screen[23, ANSWER + i] for i in range(3))
+        c1, c2 = screen[23, ANSWER + 3], colour[23, ANSWER + 4]
+        v, ft, fh = screen[23, ANSWER + 6], screen[23, ANSWER + 7], screen[23, ANSWER + 8]
+        for c in (h, t, o):
+            p.forget(c)
+            p.clear(c)
+        for c in (v, c1, c2, ft, fh):
+            p.assume(c, 0)
+        p.set(c1, ord("0") // 4)                    # '0' in the ones and in the two flags: one loop
+        with p.loop(c1):
+            p.add(c1, -1)
+            for c in (o, ft, fh):
+                p.add(c, 4)
+        p.forget(acc)
+        p.drain(acc, v)
+        p.set(c1, 10)
+        p.set(c2, 10)
+        for c in (h, t, o, c1, c2, ft, fh):
+            p.forget(c)
+        for c in (c1 + 1, c1 + 2, c2 + 1, c2 + 2):
+            p.assume(c, 0)                          # kit.test()'s two cells after each countdown
+        with p.loop(v):
+            p.add(v, -1)
+            p.add(o, 1)
+            p.add(c1, -1)
+
+            def hundred():
+                p.add(t, -10)
+                p.add(h, 1)
+                p.add(c2, 10)
+                p.drain(fh, h)                      # the first carry: '0' too (a blank before)
+
+            def ten():
+                p.add(o, -10)
+                p.add(t, 1)
+                p.add(c1, 10)
+                p.add(c2, -1)
+                p.drain(ft, t)
+                p.test(c2, orelse=hundred)
+            p.test(c1, orelse=ten)
+        for c in (c1, c2, ft, fh):
+            p.clear(c)
 
     @p.routine
     def disk():
