@@ -13,10 +13,32 @@ Decided: the tape is physical memory, which handles memory-mapped I/O. `.`/`,` b
 
 If interrupts stay on, the BIOS IRQ1 handler consumes bytes from port `0x60` before brainfuck can read them. Decided: the boot sector runs `cli` after loading the program, and brainfuck polls the hardware. No timer interrupts, so no preemptive multitasking.
 
-### 1.1.2: Reading the disk through `,` gets only every other byte [Open]
+### 1.1.2: Reading the disk through `,` gets only every other byte [Progress]
 
 `,` reads 8 bits, but the IDE disk's data port (`0x1F0`) hands out 16 bits at a time. Measured in QEMU with a brainfuck probe (read sector 0, send the bytes to the debug port): each `,` returns the low byte of the next 16-bit word and the high byte is lost. Sector 0 starts `EA 05 7C 00 00 31 C0 8E`; the probe read `EA 7C 00 C0`.
 So brainfuck can load from disk as `DESIGN.md` plans, but only data stored one useful byte per two disk bytes. Writing through `.` is untested and probably has the mirror problem. Other choices: a device with a byte-wide data port (floppy controller, serial port), or a word-wide `,`/`.` in the interpreter. Not needed until Cranium loads something from disk.
+
+Decided (17 Dec, the user): data stored one useful byte per two disk bytes is acceptable. `ROADMAP.md` milestone 10 plans the file table and `ls`/`cat` on that. Measured again in QEMU (17 Dec, throwaway probes): a read of one sector from brainfuck works, for sector 0 and for sectors past the program; sector 0 again read `EA 7C 00 C0`. Not built yet. Writing is still untested.
+
+#### 1.1.2.1: Disk data must be waited for: read too early, port `0x1F0` gives `0x00` and the sector arrives shifted [Open]
+
+Measured in QEMU (17 Dec): the status port `0x1F7` reads `0x50` idle, `0xD0` (busy) for a while after the read command `0x20`, `0x58` while data waits, and `0x50` after the 256th word. Reading `0x1F0` while the status is not `0x58` gives `0x00` and takes nothing: in one run the first 5 reads gave 0 and the sector's bytes followed, 5 places late. In a two-sector read the drive is busy again between the sectors (8 reads gave 0 there). How long it is busy is real time in QEMU, so a program without the wait can pass by luck. Planned (`ROADMAP.md` milestone 10): poll until the status is exactly `0x58` before a sector's first byte. The values are QEMU's only.
+
+#### 1.1.2.2: A new disk command is ignored until all 256 words of the sector are read [Open]
+
+Measured in QEMU (17 Dec): after 10 of the 256 reads, a read command for another sector changed nothing: the status stayed `0x58` and the old sector's words kept coming. So a file cannot be left half read; milestone 10 lays sectors out so that every read takes exactly 256 bytes.
+
+#### 1.1.2.3: `tools/build.py` cannot put anything on the disk after the 64 KiB program [Open]
+
+`boot/boot.asm` fixes the image at 129 sectors (the boot sector and the program, padded). Files need sectors after them. Planned: a program names the bytes that follow (`DISK_TAIL`, as it names `SIM_INPUTS`) and `tools/build.py` appends them after nasm has run; the boot sector does not change. The probes did this by hand.
+
+#### 1.1.2.4: The simulator has no disk: it cannot tell whether the bytes fed belong to the sector asked for [Open]
+
+Its `,` has one queue of bytes per port. A test feeds port `0x1F7` (status) and port `0x1F0` (data) in step and can check the port writes that name the sector, but a program that asked for the wrong sector at the wrong time would still read the bytes the test fed. Only a QEMU run proves a whole read. An empty queue reads `0xFF` for ever, so a status wait with nothing fed runs to the instruction limit.
+
+#### 1.1.2.5: With no disk at ports `0x1F0`–`0x1F7` the planned wait would never end [Open]
+
+The wait of milestone 10 polls until the status is exactly `0x58`. A machine with no IDE disk there (or one that shows other status values) would hang in `ls` and `cat`, and Esc is not looked at meanwhile. The same kind of risk as the keyboard's (19). Not built yet; accepted as the default in `OPEN-QUESTIONS.md` 47.
 
 ### 1.1.3: `.` and `,` read the port number wrongly at a 64 KiB boundary [Open]
 
@@ -72,6 +94,10 @@ Half of all key bytes are releases (`0x80` and up), and each counts down past ev
 `OPEN-QUESTIONS.md` 26. Since 1.2.1.1.1 this code is outside the key loop, so it no longer costs anything per letter; it costs only on Enter (the outer loop's `]` and the command switch skipping it: Enter on an empty line is 193,317 x86, of which `main_loop` 71,146 and `command` 39,912 are nearly all scanning). Moving a code number from row 24 to the panel with a `drain` costs about 56 + 22 per cell per unit (ISSUES 3.1), about 7,000 x86 per unit for the 324 cells, which eats much of the gain. Not tried.
 Tried and applied (17 Dec, 5bfbec2; the user said "test it"): the matched case leaves the reply's number in column 1's colour cell, one drain moves it to row 22 column 40 and one switch there writes the text. Spec `tools/compare/specs/os_reply_codes.py` (original cecb09c, the 38 key scripts): "Mixed", cheaper on 37, dearer only on `halt` by 9,351 (paid once, as the machine stops); 914 bytes fewer; Enter on an empty line 210,876 → 202,369 x86, `help` 363,535 → 360,508, `ver` 2,413 dearer. Figures in `OPEN-QUESTIONS.md` 26.
 
+##### 1.2.1.1.9: The 16 KB limit leaves 4,466 bytes, and arguments, files and `calc` need about 5,800 [Open]
+
+`tests/test_cranium.py` keeps the program without its boot code under 16,384 bytes; it is 11,918 (17 Dec, 431b39e). The limit was set when every key byte scanned all of that code. Since 1.2.1.1.1 a key byte scans only the key loop (about 2,300 bytes), and the rest costs about 10 x86 per byte on each Enter. `ROADMAP.md` ("The 16 KB limit comes first") sizes milestones 9 to 11 at about 5,800 bytes from prototypes, and makes room without touching the limit: a top mark so that `wipe_panel` finds the panel by a scan (472 bytes fewer, 7,500 x86 more per Enter) and the column shift of `command()` as a loop (674 fewer, 10,600 more per Enter), both measured on a copy of `os/cranium.py`, neither applied. That leaves 5,612, so a reserve is planned too (`help`'s text read from the disk, about 1,030 fewer). Whether the limit should instead be on the key loop is the user's decision (`OPEN-QUESTIONS.md` 39).
+
 ### 1.2.2: The head can overwrite the IVT, BIOS data and the interpreter itself [Resolved]
 
 With tape = raw memory there is no protection. Low memory (IVT `0x0000`, BDA `0x0400`) and the interpreter at `0x7C00` can all be clobbered. Accepted by the user as intended behaviour; brainfuck code must stay clear of these areas.
@@ -123,7 +149,7 @@ It said working cells "can live" after the screen (`0xB8FA0` on), which reads as
 ## 3.3: The kit cannot yet express a loop that ends on a different cell than it began [Progress]
 
 Walking along an array (each pass one record further) is the brainfuck way to visit data, but the kit's `loop` always returns the head to where it started, and its known-value tracking assumes fixed cells. For now such code needs `Program.raw`, which the kit does not check. Needed before real OS data structures.
-Progress (16 Dec): `Program.walk(stride, lands_at)` is a loop that moves `stride` cells per pass, with the body written relative to the pass's own cell. The landing is checked by the simulator when it is a fixed address. The body is checked only as far as the kit can: every pass starts knowing nothing about its cells, and it cannot reach fixed cells. Still missing: walks that carry a value along, and records of more than one cell's width with known contents (milestone 11 of `ROADMAP.md`).
+Progress (16 Dec): `Program.walk(stride, lands_at)` is a loop that moves `stride` cells per pass, with the body written relative to the pass's own cell. The landing is checked by the simulator when it is a fixed address. The body is checked only as far as the kit can: every pass starts knowing nothing about its cells, and it cannot reach fixed cells. Still missing: walks that carry a value along, and records of more than one cell's width with known contents (the store in RAM of `ROADMAP.md`, milestone 14 since 17 Dec; it was 11).
 
 ### 3.3.1: `scan` and `stride_walk` set the landing cell without recording a write [Resolved]
 

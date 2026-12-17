@@ -1,8 +1,10 @@
 # Cranium roadmap
 
-Written overnight on 16 Dec as a plan for the next builder. Nothing in it is built yet, except "Hi".
+Written overnight on 16 Dec as a plan for the next builder. Nothing in it was built then, except "Hi".
 
 **Status (later on 16 Dec):** milestones 1 to 8 are built, as `os/cranium.py`, with tests in `tests/test_cranium.py`. Where the build differs from this plan is listed in `OPEN-QUESTIONS.md`, "Overnight 16 Dec: the OS build".
+
+**Status (17 Dec, overnight):** the plan for the next three milestones was added: 9 (arguments), 10 (files) and 11 (`calc`), in the part "Overnight 17 Dec: arguments, files, calc" after milestone 8. None of them is built. The four milestones that were 9 to 12 are now 12 to 15 (the disk half of the old 12 is the new 10).
 
 A normal hobby OS grows in a known order: print text, clear the screen, read the keyboard, echo keys, edit a line, run commands, read the clock, and so on. This file puts those steps in order for Cranium, least complex first. Each step says what you see, which hardware it touches, how it fits brainfuck's prices, how it is tested, and when it is done.
 
@@ -10,23 +12,26 @@ Numbers marked **measured** were measured tonight, in the simulator or in QEMU, 
 
 ## The path in one look
 
-| # | Milestone | You see | When |
+| # | Milestone | You see | State |
 |---|---|---|---|
-| 0 | Boot and "Hi" | "Hi" on row 9 | done |
-| 1 | Banner | a title line on the screen, and a line on the debug port | tonight |
-| 2 | Clear the screen, lay out the work area | the BIOS text is gone; a title, a prompt and a cursor | tonight |
-| 3 | Key probe | the cursor changes colour at each key press and release | tonight |
-| 4 | Echo | typed letters appear at the cursor | tonight |
-| 5 | Line editing | Backspace deletes; Enter empties the line and answers "ok" | tonight |
-| 6 | Shell | `help`, `ver`, `clear`, `halt`, `reboot` | tonight if time allows |
-| 7 | Clock | `time` shows hh:mm:ss from the hardware clock | next |
-| 8 | Memory size and serial port | `mem` shows the RAM size; the banner also goes to COM1 | next |
-| 9 | Beep | the PC speaker sounds | later |
-| 10 | A terminal that scrolls | output moves up the screen | later, needs a decision |
-| 11 | A small store in RAM | save and recall a line of text | later, needs the kit to grow |
-| 12 | Loading from disk; tasks | data from the disk; more than one job at a time | later, needs your decisions |
+| 0 | Boot and "Hi" | "Hi" on row 9 | built |
+| 1 | Banner | a title line on the screen, and a line on the debug port | built (16 Dec) |
+| 2 | Clear the screen, lay out the work area | the BIOS text is gone; a title, a prompt and a cursor | built (16 Dec) |
+| 3 | Key probe | the cursor changes colour at each key press and release | built (16 Dec) |
+| 4 | Echo | typed letters appear at the cursor | built (16 Dec) |
+| 5 | Line editing | Backspace deletes; Enter empties the line and answers "ok" | built (16 Dec) |
+| 6 | Shell | `help`, `ver`, `clear`, `halt`, `reboot` | built (16 Dec) |
+| 7 | Clock | `time` shows hh:mm:ss from the hardware clock | built (16 Dec) |
+| 8 | Memory size and serial port | `mem` shows the RAM size; the banner also goes to COM1 | built (16 Dec) |
+| 9 | Arguments | `echo hello` shows `hello` on the panel | planned 17 Dec, next |
+| 10 | Files | `ls` lists the files on the disk; `cat readme` shows one | planned 17 Dec |
+| 11 | `calc` | `calc 2+3*4` shows `14` | planned 17 Dec |
+| 12 | Beep (was 9) | the PC speaker sounds | later |
+| 13 | A terminal that scrolls (was 10) | output moves up the screen | later, needs a decision |
+| 14 | A small store in RAM (was 11) | save and recall a line of text | later, needs the kit to grow |
+| 15 | Tasks; writing to the disk (was 12) | more than one job at a time | later, needs your decisions |
 
-Tonight's target is milestones 1 to 5. Milestone 6 is the stretch goal. Milestone 4 (with Backspace) was tried as a throwaway prototype tonight. It works in the simulator, and in QEMU with keys sent by `sendkey` (three runs of three: `hello bf` + `x` + Backspace + `19` + Shift-a + Esc left `>` `hello bf19a_` on row 24). So 1 to 5 are realistic. Its core is in the appendix.
+"Tonight" in milestones 1 to 8 below means 16 Dec. That night's target was milestones 1 to 5. Milestone 6 is the stretch goal. Milestone 4 (with Backspace) was tried as a throwaway prototype tonight. It works in the simulator, and in QEMU with keys sent by `sendkey` (three runs of three: `hello bf` + `x` + Backspace + `19` + Shift-a + Esc left `>` `hello bf19a_` on row 24). So 1 to 5 are realistic. Its core is in appendix 1.
 
 None of tonight's milestones changes `boot/boot.asm`, the "Decided" list in `DESIGN.md`, or the open choices in ISSUES 1.1.2 and 1.2.1.
 
@@ -49,13 +54,13 @@ All in QEMU 8.2.2 with SeaBIOS, with small probe programs that read a port and s
 | Writing `0xFE` to port `0x64` | resets the machine. With `-no-reboot`, QEMU exits |
 | QEMU's speed on this host | about 2 billion x86 instructions a second (a 700-million-instruction program took 0.3 s). Rough |
 
-Not checked, from memory: the PC speaker ports (milestone 9), the VGA scroll registers (milestone 10), the keyboard controller holding at most about 8 unread keys, and that real hardware needs the serial port set up before use.
+Not checked, from memory: the PC speaker ports (milestone 12), the VGA scroll registers (milestone 13), the keyboard controller holding at most about 8 unread keys, and that real hardware needs the serial port set up before use.
 
 ## The design every milestone shares
 
 `DESIGN.md` says not to build a normal computer on the tape. A normal OS keeps a cursor variable, a key buffer, a scancode table and a scrolling screen. Each of those is expensive in brainfuck. This plan replaces them:
 
-1. **A fixed screen, no scrolling.** Moving one line of text up one row costs about 3,600 x86 per unit of every character (value × distance, 160 cells). That is about 14 million for one 40-letter line (estimate). So tonight the screen is a form with fixed places: a title row, a reply panel, an input row. Scrolling is milestone 10.
+1. **A fixed screen, no scrolling.** Moving one line of text up one row costs about 3,600 x86 per unit of every character (value × distance, 160 cells). That is about 14 million for one 40-letter line (estimate). So tonight the screen is a form with fixed places: a title row, a reply panel, an input row. Scrolling is milestone 13.
 2. **"Home" sits right after the screen.** The OS's working cells start at `0xB8FA0`, the first cell after row 24. The input line is row 24. So the work cells are at most 160 cells from the text being typed.
 3. **The cursor is not a number. It is a place the head finds by scanning.** The typed text is a run of non-zero cells that ends at the cursor. `kit.scan` walks along it. No counter is kept or carried.
 4. **The keyboard port is read straight into the screen.** A port station is three cells side by side (data, port low, port high). On row 24 the cells are character, colour, character, colour. So the three cells "colour of the cursor cell, next character, next colour" can be a station for port `0x60` if the next cell holds character `0x60` and colour `0x00`. Colour `0x00` is black on black, so that `0x60` is never seen. The whole empty part of the row is laid out like this once.
@@ -272,7 +277,281 @@ The simulator's `,` has one queue of bytes per port (`--in PORT:HEX`, or `Sim(in
 
 **Done when:** both match. Left out: setting up the serial chip (real hardware needs it, from memory), serial input.
 
-## Milestone 9: beep
+## Overnight 17 Dec: arguments, files, calc (milestones 9 to 11)
+
+Written overnight on 17 Dec as the plan for the next builder. Nothing in this part is built. You approved the order: arguments, then a read-only file table on the disk with `ls` and `cat`, then `calc`. An optimiser and a scripting language are left out.
+
+Numbers marked **measured** were measured tonight, in QEMU 8.2.2 or in the simulator, with throwaway programs. Numbers marked **estimate** are worked out, not run. The prototypes' cores are in the second appendix.
+
+### Facts measured tonight
+
+The disk, with a brainfuck probe that reads ports and sends each byte to the debug port (`0xE9`), on an image with three sectors added after the program:
+
+| Fact | Value |
+|---|---|
+| A disk read from brainfuck through ports `0x1F2`–`0x1F7` | works under QEMU's IDE. Write 1 to `0x1F2` (sectors), the sector number to `0x1F3`, 0 to `0x1F4` and `0x1F5`, `0xE0` to `0x1F6`, `0x20` to `0x1F7` (the read command). Then 256 `,` on port `0x1F0` |
+| What each `,` on `0x1F0` gives | the low byte of the next 16-bit word (ISSUES 1.1.2, measured again): 256 useful bytes per sector, at the even offsets |
+| Status port `0x1F7` | `0x50` idle; `0xD0` busy, just after the command; `0x58` while data waits; `0x50` again after the 256th word |
+| Reading `0x1F0` before the status is `0x58` | gives `0x00`, and the data then arrives late: in one run the first 5 reads were 0 and the whole sector was shifted by 5. So the status must be waited for (ISSUES 1.1.2.1) |
+| A two-sector read (2 in `0x1F2`) | the drive is busy again between the sectors: 8 reads gave 0 there. A wait is needed before each sector |
+| A new command after only 10 of the 256 words | is ignored: the status stays `0x58` and the old sector's words keep coming. Every sector must be read to its end (ISSUES 1.1.2.2) |
+| Sectors past the program (129, 130) | read correctly once the image file is made longer. `tools/build.py` cannot do that today (ISSUES 1.1.2.3) |
+| Reading a sector straight into screen cells | works: 3 runs of 3 in QEMU showed a 3-line file on rows 20 to 22 (prototype `dump.py`) |
+| Cost of that read | 614,057 x86 for the 256 bytes, with the status checked before every byte (simulator; about 0.3 ms in QEMU). One more poll that finds the drive busy costs 1,460. The six port writes of the command cost 3,414 x86 and 316 bytes |
+
+The simulator's costs were not checked against QEMU's instruction count for these programs (`tools/qemu.py --count` logs every instruction, and each run walks to the screen first, 7 million instructions).
+
+Keys, with a probe that sends each key byte to the debug port:
+
+| Key (QEMU's `sendkey` name) | Bytes |
+|---|---|
+| keypad `+` (`kp_add`) | `4E` / `CE` |
+| keypad `-` (`kp_subtract`) | `4A` / `CA` |
+| keypad `*` (`kp_multiply`) | `37` / `B7` |
+| keypad `/` (`kp_divide`) | `E0 35` / `E0 B5`: the shell drops it, as every `0xE0` key |
+| `-` (`minus`) | `0C` / `8C` |
+| `=` (`equal`) | `0D` / `8D` |
+| `/` (`slash`) | `35` / `B5` |
+| Shift and `8` (`shift-8`) | `2A 09 89 AA`: Shift is a key of its own, and the shell has no Shift |
+
+The OS as it stands (measured on `os/cranium.py` at 431b39e):
+
+| Thing | Bytes |
+|---|---|
+| Whole program | 23,843 |
+| Boot code (run once; `BOOT_BYTES`) | 11,925 |
+| The rest, which `tests/test_cranium.py` keeps under 16,384 | 11,918. So **4,466 bytes are free** |
+| The key loop inside it (`wait_key`, `to_cursor`, `key`, `advance`, `to_home`) | about 2,300 |
+| Adding the four words `echo`, `ls`, `cat`, `calc` to the table, doing nothing | 722 (372 in the tree, 350 for the longer `help` line) |
+
+### How hard is a disk read, and what "files" will be
+
+A disk read is not hard. It is six port writes, one wait and 256 `,`. The hard part of files in brainfuck is not the disk. It is getting each byte to the cell that needs it (`DESIGN.md` rule 4), and the disk port does that for free: `,` puts the byte under the head, wherever the head is. So the plan reads the disk **straight into the picture**, as the keyboard is read.
+
+The alternatives, and why they lose:
+
+| Way | Verdict |
+|---|---|
+| File text as code in the program (like the replies) | A reply costs about 25 bytes of program per character (measured: 1,308 bytes for 4 replies). A 240-character file would be about 6,000 bytes; 4,466 are free. And text compiled into the OS is not a file |
+| File bytes in the 64 KiB the boot sector loads, after the program | They would sit at `0x17E00` and below, 650,000 cells from the screen. Carrying one character there costs its value × the distance: about 1.4 billion x86, 0.7 s (estimate, 100 × 22 × 650,000). The gap below the screen ignores writes, so a counter cannot cross it at all |
+| File bytes placed after the screen (near home) at boot | They can only get there by code (25 bytes of program each) or by a disk read. If the disk is read anyway, reading it at `cat` time into the cells that show it moves nothing |
+| File names as a switch in the OS (the command tree, continued after `cat `) | Works with what exists, and is smaller for 2 or 3 files. But each name costs program bytes (about 150 to 250, estimate), and the table would be code, not data on the disk. Kept as the fallback if the lookup below does not fit |
+| **A table and files in disk sectors, read through the ports** | Chosen. Files cost no program bytes. The table is data: adding a file changes the disk, not the OS |
+
+What it costs to be honest about it: the name typed after `cat` must be compared with names read from the disk. That is the one expensive part (1,451 bytes in the prototype). Everything else is small.
+
+**The disk, as the build writes it** (each sector holds 256 useful bytes, at the even offsets; the odd bytes are 0):
+
+| Sector | Contents |
+|---|---|
+| 0 | boot sector |
+| 1–128 | the program (as now) |
+| 129 | the file table: 16 entries of 16 bytes. Name (8 bytes), start sector (1), length in sectors (1; always 1 for now), 6 zero bytes. An unused entry is all zero |
+| 130–253 | files, one sector each |
+| 254 | reserved for the `help` text (see the budget below) |
+| 255 | the listing: a file the build makes from the table, which `ls` shows |
+
+- **A name** is 1 to 7 of the characters the keyboard types (lower-case letters and digits). In the table it is stored as the input row shows it when typed: the name, then `0x5F` (the cursor), then `0x60` up to 8 bytes. So "the typed name equals the entry" is 8 equal cells, and `cat read` cannot match `readme`.
+- **A file sector** is 16 zero bytes, then 240 characters: three lines of 80, each padded with zeros (a zero shows as a blank). The 16 zero bytes land on row 19, columns 64 to 79, so that the read ends exactly on the panel's end mark after 256 bytes, with no counter. The build refuses a file with more than 3 lines or a line over 80 characters.
+- **The listing** has the same shape. `ls` is "show sector 255". The OS does not walk the table to list it; the build does. (Decision 4.)
+
+### The 16 KB limit comes first
+
+`tests/test_cranium.py` keeps the program without its boot code under 16,384 bytes. 4,466 are free. The three milestones need about 5,800 (estimate, from the prototypes' measured sizes):
+
+| Part | Bytes | How known |
+|---|---|---|
+| The four words in the table and in `help` | 722 | measured |
+| Three "space, then an argument" cases in the tree | 270 | estimate |
+| `echo`: the walk that moves the text up | 760 | estimate (2 × 334 cells of travel inside the loop) |
+| Disk: clearing and restoring the cells it borrows | 176 | measured (prototype) |
+| Disk: the command | 316 | measured (prototype) |
+| Disk: the wait, and the loop that runs it once or twice | 160 | estimate |
+| Disk: the name lookup | 1,275 | measured (prototype) |
+| Disk: showing the sector on the panel | 300 | estimate (the walk itself measured: 150 with a status check per byte) |
+| `calc`: reading the expression, working it out, showing the number | 1,524 | measured (prototype), plus 100 for blank leading zeros (estimate) |
+| `calc`: five more keys in the key loop | 125 | estimate |
+| Flags and the action switch | 100 | estimate |
+| **Total** | **about 5,800** | |
+
+So room has to be made first. Two changes to the existing code, both tried tonight on a copy of `os/cranium.py` (same screen, same replies on the program's own inputs):
+
+| Change | Bytes | x86 |
+|---|---|---|
+| **A top mark.** Row 19 column 63's colour cell is set to 0 at boot (that one cell can then show nothing). `wipe_panel` goes to row 24 and finds the panel by a scan left along the colour cells to that mark, where it went 647 cells in a straight run | 472 fewer (measured, with the mark at column 79) | 7,500 more per Enter (measured: 52,311 over the 7 Enters of the program's own inputs) |
+| **The column shift as a loop.** `command()` takes `0x5F` off four columns before the tree and adds it back after: 760 bytes of `-` and `+`. One loop of 19 passes of 5, counted on column 1's zero, does all four columns | 674 fewer (measured) | 10,600 more per Enter (measured: 74,064 over 7 Enters) |
+
+Both are dearer to run and are done for their bytes; the limit is on bytes. After them 5,612 bytes are free, against about 5,800 needed. That is too close to promise. So there is a reserve, in this order, each used only when the test would otherwise fail:
+
+1. Tune the lookup's layout (the station nearer the name: about 150 fewer, estimate).
+2. **`help` shows sector 254** instead of writing its line from code: about 1,030 fewer (680 measured for today's line, plus the 350 the four new words add). `help` then needs the disk, and its line appears on row 20.
+3. Names of 5 characters (6 compared cells): about 300 fewer (estimate).
+
+The builder measures the free bytes after every step and does not change the limit in the test. Whether the limit should stay as it is is yours to say (decision 1): its reason was the cost of every key byte, and since ISSUES 1.2.1.1.1 a key byte scans only the key loop, about 2,300 bytes.
+
+Everything in milestones 9 to 11 except five new keys sits outside the key loop. A letter's cost changes only by those keys: about 1,250 x86 more per key byte (estimate, 10 per byte). Enter gets dearer by about 10 x86 for each byte added outside the key loop: about 56,000 more for an empty line when all three are built (estimate; 202,369 today).
+
+### How a line with an argument is run (shared by 9, 10 and 11)
+
+A command's word has a fixed length, so its argument starts at a fixed column: column 7 for `echo ` and `calc `, column 6 for `cat `. "Splitting the line" is therefore one more case in the tree: after the word's last letter, a space. No text is moved.
+
+The order inside `command()` becomes:
+
+1. Shift the columns down, run the tree, shift them back (the back shift moves up from the end of `command()`). A case of the tree only sets numbers; it does no work, because inside the tree four columns hold shifted values and used-up cells.
+2. **The action switch**, at row 24, on the action number: `ls`, `cat`, `calc`. All letters are back as typed. The word's own cells (columns 2 to 5 or 6) hold nothing worth keeping, and are the work cells.
+3. The reply's number is drained to the panel and the reply switch writes the reply, as now.
+4. **After the reply:** the file is shown if a read is waiting (the head passes row 23 on its way back), and `echo` copies its text. They come after the reply switch because both write on cells that switch uses.
+5. `wipe_line`, as now. So every borrowed cell must be back in order by then: characters from column 2 to the cursor not zero, their colours not zero, the colour after the cursor's zero.
+
+New cells. None are at home; home stays as it is.
+
+| Cell | At rest | Use |
+|---|---|---|
+| row 19 column 63, colour | 0, set at boot | the top mark: scans left along the colours stop here |
+| row 24 column 0, colour (the `>`'s) | 7 | 7 + the action number while a line runs (`ls` 1, `cat` 2, `calc` 3); the action switch counts it down and it is set back to 7 |
+| row 24 column 1, character (the stop mark) | 0 | also the counter of the shift loop, and the action switch's flag. It holds 1 inside an action: a scan that ends on it cannot be used there |
+| row 24 column 2, colour | 7 | 8 while an `echo` waits for the reply to be done |
+| row 23 column 1, character | 0 | 1 while a file waits to be shown (set by the reply switch's case) |
+
+Rules for the new words (decision 3):
+
+- A command that takes an argument needs exactly one space after its word. `echo`, `cat` and `calc` alone answer `?`.
+- A command that takes none still refuses anything after its word: `help ` and `reboot now` answer `?`, as the tests check today.
+- A second space is part of the argument.
+
+## Milestone 9: arguments (`echo`)
+
+**You see:** `echo hello world` and Enter: row 22 shows `hello world`. `echo ` alone empties the panel. Everything else is as before.
+
+**Hardware:** none new.
+
+**Cost model and design:**
+- First the two room-making changes above, each compared with `tools/compare` against the commit before it on the fixed key scripts (`specs/os_cases.py`), as the earlier changes were. Expect "Dearer": they are applied for bytes, and the report must say so.
+- Then the argument cases in the tree. `commands` gains a mark for "takes an argument". For such a word the case for the cursor is left out and a case for the space (`0x20`, less the column's offset if it is shifted) is added. It sets the action number, or for `echo` the flag in column 2's colour, and takes the reply's number to 0.
+- `echo`, after the reply switch: find the cursor (`to_cursor`), set its colour cell to 0, come back, and walk right along the colour cells from column 7. The walk stops on the cursor's colour, so the `_` is not copied. Each pass drains the character to the cell 334 to its left (row 22, 7 columns to the left: the text starts at column 0) and sets the drained cell to 1, so that `wipe_line` does not stop early. Then the cursor's colour is 7 again.
+- The walk is `p.walk(2, lands_at=cur + 1)` with `p.drain(at - 1, at - 335)` in it. Nothing new is needed from the kit.
+
+**Cells:** the table above. The text goes from row 24 column 7 + j to row 22 column j.
+
+**Tests:** simulator: `echo hello world 42`; `echo ` with nothing; `echo` alone, `echox`, `help `, `reboot now` (all `?`); a full line (70 characters of argument: the text passes the reply switch's cells on row 22, which is why `echo` runs after it); a second command after `echo`; the whole screen and home compared, as every test does. QEMU: `e,c,h,o,spc,h,i,ret,esc` by `sendkey`, row 22 reads `hi`.
+
+**Cost (estimate):** about 7,400 x86 per unit of each character (56 + 22 × 334): 740,000 for a letter, 14 million for `hello world 42` (7 ms in QEMU), 52 million for a full line. About 1,000 bytes with its word.
+
+**Done when:** the tests pass in both, and the 16 KB test passes without change.
+
+**Risks:**
+- The offset of a shifted column. The space after `cat` is in column 5 and after `echo` and `calc` in column 6, both shifted. The case value must be `0x20 - 0x5F`, which the switch reaches by counting down a long way: about 83 bytes for each such case (estimate).
+- Tests that hold exact costs (an idle poll, a letter, Enter) will change with the room-making changes. They are to be measured again and changed with a note, not loosened.
+
+## Milestone 10: files (`ls`, `cat`)
+
+**You see:** `ls` shows the names of the files on the panel. `cat readme` shows the file's three lines on rows 20 to 22. `cat nosuch` answers `?`.
+
+**Hardware (measured, see the table above):** the IDE disk's ports. The command goes to `0x1F2`–`0x1F7`; the status is read from `0x1F7`; the data comes from `0x1F0`.
+
+**Cost model and design:**
+- **The station is borrowed, not built.** A station for `0x1F0` needs `0xF0` and `0x01` in the two cells after the data cell. On screen cells both would show, so no station stands anywhere. At row 24 the cells of the word are free once the tree has run: data is column 2's character, the port's low byte column 2's colour, the high byte column 3's character. They are cleared, used and put back.
+- **One block reads the disk, once or twice.** `ls` sets a sector cell to 255. `cat` sets it to 129 and sets a "look the name up" flag. The block is a loop on the sector cell: send the command for that sector; wait until the status is exactly `0x58` (the keyboard wait's shape); then, if the flag is set, run the lookup, which reads all 256 bytes and leaves the file's sector in the sector cell, or 0. So the loop runs once for `ls`, twice for a file that exists, and once for one that does not. When a read is left waiting, the reply's number becomes the "file" number.
+- **The lookup** (prototype `lookup2.py`, in the simulator: 10 names tried, all right, the typed name and its colours left as they were). 16 passes, one per entry. For each of the 8 name cells: `,` reads the entry's byte into the data cell `x`; `x` is drained into the name cell (subtracting) and into a spare cell `T`; the name cell is drained into `x` and `T`. Now `x` holds typed − entry, `T` holds the typed character again, and the name cell is 0. If `x` is not zero the entry is a miss. `T` is drained back into the name cell. After the 8 cells, `,` reads the start sector: it is added to the sector cell unless the entry was a miss. Seven more `,` finish the entry. 16 × 16 = 256, so the sector is read to its end with no counter of its own.
+- **Showing the sector.** The reply switch's "file" case only sets a mark on row 23 column 1 (the switch's own two cells lie on row 22, where the file's text goes, so the read cannot be inside the case). After the switch, if the mark is set: go to row 22 column 79's colour, scan left to the top mark, step to row 19 column 64, and walk right. Each pass makes its own station (the colour cell becomes `0xF0`, the next character 1), reads with `,` into the character cell, and puts the two cells back (7 and 0). The walk stops on row 23 column 0's colour, after exactly 256 reads: 16 on row 19, 240 on the panel.
+- The wait happens once, at row 24, before anything is read. The prototype's walk checked the status before every byte instead (150 bytes, 2,400 x86 per byte); that shape is the one to use when files grow past one sector, because the drive is busy again between sectors.
+- `tools/build.py`: a program may name what follows the 64 KiB on the disk (for example a module-level `DISK_TAIL` of bytes, as `SIM_INPUTS` is named today), and the build appends it after nasm has run. `boot/boot.asm` is not changed. `os/cranium.py` gets the files (a dict of name to text) and a function that lays out sectors 129 to 255.
+
+**Cells** (row 24, while the disk block runs; all put back to non-zero before `wipe_line`):
+
+| Cell | Use |
+|---|---|
+| column 2 character, colour; column 3 character | the station: data `x`, port low, port high |
+| column 3 colour | `T`, the spare cell of the lookup |
+| column 4 character | miss |
+| column 4 colour | entries to go |
+| column 5 character | the sector cell |
+| column 5 colour | the lookup flag |
+| columns 6 to 13, characters | the typed name (kept); their colours are not touched |
+| row 19 columns 64 to 79 | where a sector's first 16 bytes land (zeros) |
+| row 23 column 1, character | the "show the file" mark |
+
+**Tests:** simulator: the two queues are fed in step, `0x58` on port `0x1F7` for each read (with `0xD0` bytes before it to act out a busy drive) and the sector's 256 useful bytes on port `0x1F0`; a helper builds them from the same files the image gets. Checked: the panel's text; the whole screen and home; the port writes, which name the sector asked for (`[0x1F3, 131]`: the simulator records every `.`). Cases: `ls`; each file; a name that is a prefix of a file's; a file's name with a letter more; 7 letters; `cat ` alone; `cat` twice in a row; `time` and `help` after `cat`. QEMU: `cat readme` and `ls` by `sendkey` on an image with files, three runs each (the busy time is real time there); `cat nosuch`.
+
+**Cost:** the lookup 11.7 million x86 (measured in the prototype; 6 ms in QEMU). The command 3,414 (measured). Showing a sector about 130,000 without the per-byte status check (estimate; 614,057 measured with it). About 2,700 bytes with its two words (see the budget table).
+
+**Done when:** the tests pass in both, three QEMU runs in a row, and the 16 KB test passes without change.
+
+**Risks:**
+- **A machine with no disk at these ports hangs.** The wait polls until it reads `0x58`, and Esc is not looked at meanwhile (ISSUES 1.1.2.5; the keyboard has the same kind of risk, ISSUES 19). QEMU started as `tools/qemu.py` starts it is fine.
+- The status values and "a read with no data gives 0" are QEMU's, measured once.
+- The simulator has no disk: it cannot know that the bytes it is fed belong to the sector asked for (ISSUES 1.1.2.4). Only the QEMU test proves a whole `cat`.
+- Code relative to the walk's cell is not checked by the simulator (ISSUES 3.3.3): compare every cell of rows 19 to 24.
+- The lookup is 11.7 million x86 because every byte is drained three times over 8 to 22 cells. It is not noticeable, and it is the largest single piece of new code. The cheaper shape (a test that keeps the cell, 1,067 bytes and 3.2 million x86 in prototype `lookup.py`) needs the name's colour cells at 0, and they cannot be put back afterwards without knowing where the cursor is.
+
+**Left out:** files longer than one sector; writing; `ls` made by the OS from the table; capitals and punctuation in names; a file's length in bytes.
+
+## Milestone 11: `calc`
+
+**You see:** `calc 2+3*4` and Enter: row 23 shows `14` at columns 46 to 48. `calc 2+x` answers `?`.
+
+**Hardware:** the keyboard. Five more keys type characters: keypad `+`, `-`, `*`, and the main `-` and `=` keys (`=` types `+`: it is the same key, and there is no Shift). `x` also means "times" inside `calc`, for keyboards without a keypad. (Decision 6.)
+
+**Cost model and design** (prototype `calc.py`, in the simulator: 13 expressions, all right, the row left in order):
+- **The expression is pulled through one cell; the machine does not move.** The window is row 24 column 7, the argument's first cell. Each step runs one `switch` on the window (digits, `+`, `-`, `*`, the cursor, anything else), then moves every character from column 8 to the cursor one column left, with a walk along the colour cells. The line gets one shorter each step, and stays a correct line: the old cursor cell becomes an empty one (`0x60`, colour 0). When the window holds the cursor, the expression is done. This costs moves (about 5,000 x86 per character per step), and needs no code per column.
+- **The machine is the word's cells**, columns 2 to 6, right beside the window: 12 cells with column 1's character and column 7's colour.
+- **Precedence without a stack:** three numbers. `num` is the number being typed, `term` the product so far, `acc` the sum so far. A digit `d`: `num = num × 10 + d`. `*`: `term = term × num`, `num = 0`. `+`, `-` and the end: the same, then `acc = acc + term`, and `term` starts again at 1. After a `-` it starts at 255 instead: cells wrap at 256, so multiplying by 255 subtracts. The switch's cases only set flags and the digit; the work is written once, after the switch.
+- **The answer** is drained to row 23 (about 60 cells; the panel is 330 cells away and would cost about 550 bytes more) and counted down into three digit cells there, as the clock's digits are, with 10 in place of 16. Leading zeros are left blank. Like the clock, it stays until the next `calc`.
+
+**Numbers:** 0 to 255, and everything wraps at 256: `100+100+100` is `44`, `3-5` is `254`. No parentheses, no division, no spaces, no sign before a number. (Decision 5.)
+
+**Cells** (row 24; all put back before `wipe_line`):
+
+| Cell | Use |
+|---|---|
+| column 1 character | "ended well" |
+| column 2: character, colour | `acc`, the product being built |
+| column 3: character, colour | a spare for copies, `num` |
+| column 4: character, colour | `term`, "a `-` was read" |
+| column 5: character, colour | "add the term", "an operator was read" |
+| column 6: character, colour | the digit read, "go on" (the loop's cell) |
+| column 7: character, colour | the window, the switch's flag |
+| row 23 columns 46 to 48 | the answer; columns 49 to 52: the two countdowns and the number, black on black |
+
+**Tests:** simulator: the 13 expressions of the prototype (`2+3*4`, `7`, an empty one, `10*10+5`, `255`, `9-4`, `2*3*4+5*6-1`, `100+100+100`, `3-5`, `12*12`, `2+x`, `200-45*3`, `15*17`), each with the whole screen and home compared; a 60-character expression; `calc` then `time` then `calc`. The key bytes come from `scancodes()`, which learns the five keys. QEMU: `c,a,l,c,spc,2,kp_add,3,kp_multiply,4,ret,esc`.
+
+**Cost (measured in the prototype, simulator):** `2+3*4` 199,187 x86; `12*12` 619,971; `200-45*3` 3,038,963 (the dearest tried: a product started at 255 runs its loop 255 times). 1,524 bytes without the keys, the word and blank leading zeros; about 2,050 with them (estimate).
+
+**Done when:** the tests pass in both and the 16 KB test passes without change, with the reserve if needed.
+
+**Risks:**
+- This is the milestone the limit is most likely to stop. If it does not fit after reserve 2, it waits for decision 1.
+- Five more cases in the key loop make every key byte about 1,250 x86 dearer (estimate), `calc` or not.
+- A `-` right after `*` gives a wrong answer, not `?` (`2*-3` is `253`).
+
+## Kit and tool additions for 9 to 11
+
+The prototypes used only what the kit has, plus one reach into its insides.
+
+| Addition | Needed by | Note |
+|---|---|---|
+| `tools/build.py`: bytes after the 64 KiB program (`DISK_TAIL`) | 10 | ISSUES 1.1.2.3 |
+| `tests`: a helper that makes the two disk queues for a list of sector reads | 10 | beside `key_inputs` in `os/cranium.py` |
+| `scancodes()` and `qemu_keys()`: the five new keys | 11 | `kp_add`, `kp_subtract`, `kp_multiply`, `minus`, `equal` |
+| `Program.if_nonzero(cell, then)`: run `then` if the cell is not 0 and keep its value, with the cells on both sides at 0 (`[` then `>]<[<]`, 7 bytes) | 11, for blank leading zeros | cheaper than `test()`, which needs the two cells to the right and has an else branch. Not needed if leading zeros are shown |
+| nothing for moving loops | | `walk` and `scan` were enough for all three prototypes |
+
+## Decisions for the user (17 Dec)
+
+They mirror `OPEN-QUESTIONS.md`, "Overnight 17 Dec: arguments, files, calc". Each has a default, so the builder does not wait.
+
+1. **The 16 KB limit.** Default: it stays, and room is made (the two changes, then the reserve). Its reason has gone since the key loop was split off; a limit on the key loop would let the rest grow.
+2. **`help` from the disk** if the bytes run out. Default: yes, as reserve 2, only when needed.
+3. **Argument rules:** one space; a bare `echo`, `cat` or `calc` answers `?`; `help ` still answers `?`.
+4. **`ls` shows a listing the build wrote**, not one the OS makes from the table. Default: the build's.
+5. **`calc`'s numbers:** 0 to 255, wrapping, no division or parentheses. Default: as said.
+6. **`calc`'s keys:** keypad `+ - *`, the main `-`, `=` for `+`, `x` for times. Default: as said.
+7. **Where things show:** `echo` on row 22; a file on rows 20 to 22; `calc`'s answer on row 23, columns 46 to 48, where it stays like the clock.
+8. **One file is one sector:** 3 lines of 80. Default: yes for now.
+9. **A missing disk hangs `ls` and `cat`.** Default: accepted, as for the keyboard.
+10. **The milestones were renumbered:** beep, scrolling, the store in RAM and tasks are now 12 to 15.
+
+## Milestone 12: beep (was 9)
 
 **You see (hear):** `beep` sounds the speaker for a moment.
 
@@ -280,24 +559,24 @@ The simulator's `,` has one queue of bytes per port (`--in PORT:HEX`, or `Sim(in
 
 **Tests:** simulator: the port writes, in order. QEMU has no sound without a display, so this cannot be proved automatically. First step: a probe.
 
-## Milestones 10 to 12: later, and they need you
+## Milestones 13 to 15: later, and they need you (were 10 to 12)
 
-- **10, scrolling.** Moving text is the wrong tool (see "A fixed screen"). Two candidates. (a) Page mode: when the panel is full, wipe it and start at the top. Cheap and plain. (b) Hardware scrolling: the VGA card can be told which memory address is the top of the screen (ports `0x3D4/0x3D5`, registers `0x0C/0x0D`, from memory, not checked). Scrolling is then two port writes, but home and the input row must move with the window, and `tools/qemu.py` must learn where the window is.
-- **11, a store in RAM.** A row of fixed-size slots that the head walks along. This is the first real data structure. It needs the kit to express loops that move the head (ISSUES 3.3), with its checks, not `raw`.
-- **12, disk and tasks.** Reading the disk is blocked on ISSUES 1.1.2 (every other byte is lost). Tasks cannot be pre-empted (no interrupts); they would be blocks in the main loop that each do one small step, and every block is scanned on every pass, so this is tied to ISSUES 1.2.1.
+- **13, scrolling.** Moving text is the wrong tool (see "A fixed screen"). Two candidates. (a) Page mode: when the panel is full, wipe it and start at the top. Cheap and plain. (b) Hardware scrolling: the VGA card can be told which memory address is the top of the screen (ports `0x3D4/0x3D5`, registers `0x0C/0x0D`, from memory, not checked). Scrolling is then two port writes, but home and the input row must move with the window, and `tools/qemu.py` must learn where the window is.
+- **14, a store in RAM.** A row of fixed-size slots that the head walks along. This is the first real data structure. It needs the kit to express loops that move the head (ISSUES 3.3), with its checks, not `raw`.
+- **15, tasks and disk writes.** Reading the disk is milestone 10 now (you accepted one useful byte per two disk bytes, ISSUES 1.1.2). Writing through `.` is untested. Tasks cannot be pre-empted (no interrupts); they would be blocks in the main loop that each do one small step, and every block is scanned on every pass, so this is tied to ISSUES 1.2.1.
 
-## Decisions that are yours
+## Decisions that are yours (16 Dec)
 
 Tonight's milestones do not wait for any of these.
 
-1. **A fixed-form screen instead of a scrolling terminal.** I chose it because of the cost of moving text. Is that the OS you want to see? (Milestone 10 has the alternatives.)
+1. **A fixed-form screen instead of a scrolling terminal.** I chose it because of the cost of moving text. Is that the OS you want to see? (Milestone 13 has the alternatives.)
 2. **Commands known by their first one or two letters.** Fine for now, or should whole words be checked?
 3. **The idle keyboard status is hard-coded as `0x1C`.** Measured in QEMU only. Another machine may differ. A test of bit 0 alone would cost about ten times more per poll (estimate).
 4. **May the builder add to the kit overnight?** Wanted: `goto(cell)`; a loop that walks (ISSUES 3.3); `scan` recording its landing properly inside a loop; a `switch` whose cases may write the switched cell. The plan works without them, using `raw()` and the workarounds listed in milestone 4.
 5. **May `DESIGN.md` gain a section on the screen map and home?** Not the "Decided" list; a new section. `DESIGN.md` also says working cells "can live" after the screen; it should say they start as `0x20`/`0x07`, not zero.
 6. **`tools/build.py` builds `os/hi.py` by default,** and a running viewer has `build/disk.img` open. Should the default become the new OS, and when?
 7. **Bracket scanning (ISSUES 1.2.1).** With this plan a 14 KB main loop costs about 140,000 x86 per key, about 70 microseconds in QEMU. That is not untenable. It is still 75% of what the prototype executes while typing (measured). Your threshold is still yours to set.
-8. **Disk half-bytes (ISSUES 1.1.2)** before milestone 12.
+8. **Disk half-bytes (ISSUES 1.1.2)** before the disk is read (then milestone 12, now 10).
 9. **Shift, capitals and punctuation** are left out tonight. Wanted soon, or later?
 10. **Line length.** Should a full line refuse keys, or run itself? Tonight it is simply not guarded.
 
@@ -329,7 +608,7 @@ This plan was written under orders to change no other file, so these are listed 
 - `DESIGN.md` does not say that memory after the screen starts as `0x20`/`0x07`.
 - The idle status value `0x1C` is measured under QEMU only. (New, once milestone 3 exists.)
 
-## Appendix: the prototype's core
+## Appendix 1: the 16 Dec prototype's core
 
 This is the part of the throwaway prototype that milestones 4 and 5 can start from. It ran as shown. `ROW` is row 24's first cell (`0xB8F00`), `PAD` is `0xB8FA0`, `CUR` is `ord("_")`, `LETTERS` maps scancodes to characters (`0x1E: "a"`, ...). Home and row 24 are already laid out as milestone 2 describes.
 
@@ -413,4 +692,88 @@ Pressing keys in QEMU, inside a loop like `qemu.boot`'s, once the `-debugcon` fi
 for k in ["h", "e", "l", "l", "o", "spc", "backspace", "ret", "esc"]:
     ask("sendkey " + k)
     time.sleep(0.2)
+```
+
+## Appendix 2: the 17 Dec prototypes' cores
+
+Throwaway code, not in the repo. Each ran as shown: the disk read in QEMU, the other two in the simulator on cells laid out like row 24. `screen` and `colour` are `os/cranium.py`'s frames.
+
+The command for one sector, on three cells `x`, `x + 1`, `x + 2` that hold 0 (316 bytes for sector 130):
+
+```python
+lo, hi = x + 1, x + 2
+p.set(hi, 1)
+def wr(reg, v):
+    p.set(lo, reg & 0xFF); p.set(x, v); p.out(Station(x, reg))
+wr(0x1F4, 0); wr(0x1F5, 0); wr(0x1F2, 1); wr(0x1F6, 0xE0); wr(0x1F3, lba); wr(0x1F7, 0x20)
+p.set(x, 0); p.set(lo, 0); p.set(hi, 0)
+```
+
+A sector into the picture, with the status checked before every byte. The top mark is row 19 column 63's colour; the end mark row 23 column 0's:
+
+```python
+p.goto(colour[23, 0] - 2)
+p.scan(-2, lands_at=colour[19, 63])
+p.goto(colour[19, 64])
+with p.walk(2, lands_at=colour[23, 0], writes=[(screen[19, 64].addr, screen[23, 0].addr)]) as at:
+    X = at - 1                                   # the character cell that gets the byte
+    p.assume(at, 7); p.assume(at + 1, 0); p.assume(X, 0)
+    p.set(at, 0xF7); p.set(at + 1, 1)            # a station for the status port
+    p.add(X, 1)
+    with p.loop(X):                              # until the status is exactly 0x58
+        p.inp(Station(X, 0x1F7)); p.add(X, -0x58)
+    p.set(at, 0xF0)                              # now for the data port
+    p.inp(Station(X, 0x1F0))
+    p.set(at, 7); p.set(at + 1, 0)
+```
+
+The lookup. `x` is the station's data cell (the port cells hold `0xF0`, 1), `T`, `miss`, `cnt` and `sec` are cells beside it, `A` the 8 cells of the typed name:
+
+```python
+p.set(cnt, 16)
+with p.loop(cnt):
+    p.add(cnt, -1)
+    for a in A:
+        p.inp(disk)
+        p.drain(x, [(a, -1), (T, 1)])
+        p.drain(a, [x, T])                       # x = typed - entry, T = typed, a = 0
+        with p.when(x):
+            p.add(miss, 1)
+        p.drain(T, a)
+    p.inp(disk)                                  # the start sector
+    with p.when(miss):
+        p.clear(x)
+    p.drain(x, sec)
+    for _ in range(7):
+        p.inp(disk)
+```
+
+`calc`: one step, and the move of the line. `W` is the window, `flag` its colour cell, `go` the loop's cell; a digit's case is `p.add(dig, d); p.add(go, 1)`, an operator's sets `go`, `f_op` and perhaps `f_add` and `f_sub`, the cursor's sets `f_op`, `f_add` and "ended well":
+
+```python
+p.switch(W, flag, cases)
+with p.when(f_op):                               # term = term * num; num = 0
+    with p.loop(term):
+        p.add(term, -1)
+        p.drain(num, [tmp, r])
+        p.drain(tmp, num)
+    p.clear(num)
+    p.drain(r, term)
+with p.when(f_add):
+    p.drain(term, acc)
+    p.add(term, 1)
+with p.when(f_sub):
+    p.add(term, -2)                              # 255: the next product is subtracted
+p.drain(num, [(tmp, 10)])
+p.drain(tmp, num)
+p.drain(dig, num)
+
+Z = Cell("after", 0)                             # the colour cell after the cursor's
+p.goto(colour[24, 8])
+with p.walk(2, lands_at=Z) as at:
+    p.drain(at - 1, at - 3)                      # each character one column left
+p.assume(Z - 3, 0); p.set(Z - 3, 0x60)           # the old cursor cell is an empty one
+p.assume(Z - 2, 7); p.set(Z - 2, 0)
+p.goto(Z - 4)
+p.scan(-2, lands_at=flag)                        # back along the colours to the window's (0)
 ```
