@@ -79,7 +79,8 @@ reply's number: it is made 1 ("?") first, and a command's case changes it to its
 writes the reply, so the trip between the rows is not in every reply's code (ISSUES 1.2.1.1.8). Columns where
 3 or more switches can run (3 to 6 now) are first shifted down by 0x5F, so that the cursor is 0
 and 'a' 2 and each switch counts from a small number, and shifted back afterwards (the cells
-after the cursor are the key station's 0x60s). A switch uses its cell up (leaves it 0): the shift
+after the cursor are the key station's 0x60s). Both shifts are one loop each, counted on column
+1's zero character: 19 passes of 5 for all four columns, fewer bytes than 95 '-' or '+' a column. A switch uses its cell up (leaves it 0): the shift
 back makes such a cell non-zero again, and on an unshifted column it is set to 1, or the wipe
 would stop early. Each byte of this code costs about 10 x86 on every Enter (scanned by the outer
 loop's ']', and run or skipped), so it is kept short; a key byte does not scan it.
@@ -211,9 +212,15 @@ def letter_loop(delta):
 
 class MatchPlan:
     """How command() matches the line: which input-row columns are first shifted down by
-    OFFSET, so that their switches count from small numbers (the cursor is 0, 'a' is 2)."""
+    OFFSET, so that their switches count from small numbers (the cursor is 0, 'a' is 2); and
+    the shift's loop, (passes, step) with passes * step = OFFSET, chosen for the fewest bytes."""
     def __init__(self, offsets):
         self.offsets = offsets
+        if len(set(offsets.values())) > 1:
+            raise ValueError("every shifted column must have the same offset (one loop shifts them all)")
+        cols = len(offsets)
+        self.loop = min(((n, OFFSET // n) for n in range(1, OFFSET + 1) if OFFSET % n == 0),
+                        key=lambda ns: ns[0] + cols * ns[1])
 
 
 OFFSET = CURSOR     # the cursor becomes 0, letters 2 to 27; the 0x60 after the cursor becomes 1
@@ -711,8 +718,7 @@ def build(probe=None):
         once, and one switch there writes the reply, so no case pays for the trip itself."""
         p.assume(code, 0x07)
         p.add(code, 1 - 0x07)
-        for col in sorted(plan.offsets):
-            p.add(screen[24, col], -plan.offsets[col])
+        shift(-1)
         node("")
         p.set(screen[24, 2], 1)
         p.assume(panel_code, 0)
@@ -722,8 +728,21 @@ def build(probe=None):
         p.assume(screen[PANEL + 2, reply_col - 1], 0)
         p.switch(panel_code, screen[PANEL + 2, reply_col - 1],
                  {i: (lambda t=t: reply(2, t)) if i else nothing for i, t in enumerate([None] + replies)})
-        for col in sorted(plan.offsets):
-            p.add(screen[24, col], plan.offsets[col])
+        shift(1)
+
+    def shift(sign):
+        """Every shifted column (match_plan()) moves by OFFSET, down (sign -1) before the switches
+        and up (+1) after them: one loop of `passes` passes of `step`, counted on column 1's zero
+        character, which is fewer bytes than a run of OFFSET '-' or '+' per column."""
+        cols = sorted(plan.offsets)
+        passes, step = plan.loop
+        stop = screen[24, 1]
+        p.assume(stop, 0)
+        p.set(stop, passes)
+        with p.loop(stop):
+            p.add(stop, -1)
+            for col in cols:
+                p.add(screen[24, col], sign * step)
 
     @p.routine
     def run_line():
