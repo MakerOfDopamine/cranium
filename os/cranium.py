@@ -308,15 +308,17 @@ def text_loop(values):
     return best
 
 
-def letter_loop(delta):
-    """(passes, step) for adding delta to the cursor's cell with a loop on the cell beside it,
-    if that is fewer bytes than a straight run, else (0, 0). The loop costs about 6 bytes more
-    than its counter's run, its step and the run left over."""
+def letter_loop(delta, distance=1):
+    """(passes, step) for adding delta to a cell with a loop on a zero cell `distance` cells from
+    it (the cursor's cell and the one beside it, for a letter), if that is fewer bytes than a
+    straight run, else (0, 0). The loop costs about 6 bytes more than its counter's run, its step
+    and the run left over, and 2 more for each further cell between the two."""
     best, size = (0, 0), abs(delta)
+    extra = 6 + 2 * (distance - 1)
     for step in range(-30, 31):
         for n in range(1, 30):
-            if step and n * abs(step) <= abs(delta) + abs(step) and n + abs(step) + abs(delta - n * step) + 6 < size:
-                best, size = (n, step), n + abs(step) + abs(delta - n * step) + 6
+            if step and n * abs(step) <= abs(delta) + abs(step) and n + abs(step) + abs(delta - n * step) + extra < size:
+                best, size = (n, step), n + abs(step) + abs(delta - n * step) + extra
     return best
 
 
@@ -513,6 +515,19 @@ def build(probe=None):
         p.goto(cur + 4)
         p.scan(2, lands_at=pad)                     # along the 0x60s after the cursor to the pad
 
+    def add_by_loop(counter, cell, delta):
+        """Add delta to cell with a short loop counted on `counter` (known to be zero, and zero
+        again after), where that is fewer bytes than a run: key-loop code is scanned on every
+        key byte and runs rarely (ISSUES 1.2.1.1.10)."""
+        n, step = letter_loop(delta, abs(cell.off - counter.off))
+        if n:
+            p.add(counter, n)
+            with p.loop(counter):
+                p.add(counter, -1)
+                p.add(cell, step)
+            delta -= n * step
+        p.add(cell, delta)
+
     def typed(ch):
         def case():
             # the '_' becomes the letter (c+7 is 1 already). This code is scanned on every key
@@ -562,7 +577,8 @@ def build(probe=None):
             p.add(cur, BLANK - CURSOR)              # the cursor's cell is an empty one again
             p.add(cur + 7, 1)
         with p.when(cur + 7):
-            p.add(cur - 2, CURSOR)                  # the character's cell (now 0) is the cursor
+            p.assume(cur + 1, 0)                    # the switched cell, 0 inside a case
+            add_by_loop(cur + 1, cur - 2, CURSOR)   # the character's cell (now 0) is the cursor
             p.add(cur + 5, 1)                       # mark: the old cursor's colour must go to 0
 
     def extended():
@@ -617,12 +633,13 @@ def build(probe=None):
                 p.assume(cur + 6, BLANK)
                 p.add(cur + 5, 1)
             with p.when(cur + 5):                   # room
-                p.add(cur + 6, BLANK)
+                add_by_loop(cur + 3, cur + 6, BLANK)   # c+3: the switch's flag, 0 after it
                 p.add(cur + 7, -1)
                 p.add(cur + 2, CURSOR - BLANK)      # the next cell is the cursor now ...
                 p.add(cur + 3, 0x07)                # ... and the station moves on with it
             with p.when(cur + 7):                   # full: the letter goes, the '_' comes back
-                p.set(cur, CURSOR)
+                p.clear(cur)
+                add_by_loop(cur + 3, cur, CURSOR)
 
     @p.routine
     def wipe_panel():

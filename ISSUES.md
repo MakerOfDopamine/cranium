@@ -110,6 +110,10 @@ Both changes applied (18 Dec), each compared with `tools/compare` against the co
 So 5,764 bytes are free before milestone 9's own code (plan: 5,612).
 Milestones 9 to 11 then took 5,531 bytes (measured: `echo` and its word 1,060, files 2,289, `calc` with its five keys and word 2,182), so they fit with 233 bytes to spare (16,151 of 16,384) and none of the reserve was used. That is little: the next command will need the reserve (`help` from the disk, `OPEN-QUESTIONS.md` 40) or the user's decision 1 (`OPEN-QUESTIONS.md` 39). Measured costs: `OPEN-QUESTIONS.md` 55.
 
+##### 1.2.1.1.10: Three runs of about 95 `+` sat in the key loop [Resolved]
+
+Found by the optimisation pass of 18 Dec (byte count of each case of the key switch, at 3b4a7a8): Backspace's case was 167 bytes, 95 of them the `+` run that makes the cursor's `_`, and `advance()` (346 bytes) held two more: the 0x60 put back three cells on after every letter (96 `+`) and the `_` put back when a full line refuses a letter (95 `+`). Every byte of the key loop is scanned on every key byte (twice per letter), and these run rarely or cheaply. Fixed: each is a short loop counted on a cell that is 0 there (the switched cell c+1 inside Backspace's case, c+3 after the switch), chosen for the fewest bytes as the letter cases' loops are (`letter_loop()`, which now counts the distance between the two cells). Spec `tools/compare/specs/os_key_runs.py` (original 3b4a7a8, 69 scripts): "Cheaper", 0.2% summed, never dearer; 187 bytes fewer (488 free under the 16 KB test). Measured (simulator): a letter 68,586 → 67,029 x86, Backspace 71,023 → 69,472, a letter refused on a full line 74,566 → 73,021, Enter on an empty line 282,761 → 279,057.
+
 ### 1.2.2: The head can overwrite the IVT, BIOS data and the interpreter itself [Resolved]
 
 With tape = raw memory there is no protection. Low memory (IVT `0x0000`, BDA `0x0400`) and the interpreter at `0x7C00` can all be clobbered. Accepted by the user as intended behaviour; brainfuck code must stay clear of these areas.
