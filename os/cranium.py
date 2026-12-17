@@ -1104,16 +1104,17 @@ def build(probe=None):
 
     @p.routine
     def lookup(x, lo):
-        """The typed name (columns 6 to 13: 1 to 7 characters, the cursor, 0x60s) against the
-        table's 16 entries, as the sector is read. Per cell: the entry's byte is read into x and
-        drained out of the name cell and into T; the name cell is drained into x and T. Now x is
-        typed - entry, T the typed character and the name cell 0; any x left over is a miss; T
-        goes back. After 8 cells the entry's start sector is read and added to the prompt's cell,
-        unless it missed; 7 more reads end the entry. 16 x 16 = 256: the sector is read to its
-        end. Prototype: ROADMAP.md appendix 2."""
-        miss, cnt, sec, T = screen[24, 2], colour[24, 4], screen[24, 5], colour[24, 5]
+        """The typed name (columns 6 to 13) against the table's 16 entries, as the sector is read.
+        Each entry's 8 name bytes are compared with the name's cells only while the entry still
+        matches: a flag (m, then m2, then m again: a `when` uses its cell up) says so. A compare:
+        the name cell is drained out of x (the entry's byte, just read) and into T; x is then
+        entry - typed, and anything left in it clears the next flag; T goes back. A byte that is
+        not compared is left in x, and the next ',' reads over it. After 8 bytes the entry's
+        start sector is read and added to the prompt's cell if the flag is still set; 7 more reads
+        end the entry. 16 x 16 = 256: the sector is read to its end."""
+        m, m2, cnt, sec, T = screen[24, 2], colour[24, 2], colour[24, 4], screen[24, 5], colour[24, 5]
         names = [screen[24, 6 + i] for i in range(NAME_CELLS)]
-        for c in (miss, cnt, sec, T):
+        for c in (m, m2, cnt, sec, T):
             p.forget(c)
             p.clear(c)
         p.set(lo, 0xF0)
@@ -1124,23 +1125,24 @@ def build(probe=None):
             p.forget(a)
         with p.loop(cnt):
             p.add(cnt, -1)
-            for a in names:
+            p.add(m, 1)
+            flags = (m, m2)
+            for i, a in enumerate(names):
+                now, after = flags[i % 2], flags[1 - i % 2]
                 p.inp(disk)
-                p.drain(x, [(a, -1), (T, 1)])
-                p.drain(a, [x, T])                  # x = typed - entry, T = typed, a = 0
-                with p.when(x):
-                    p.add(miss, 1)
-                p.drain(T, a)
+                with p.when(now):
+                    p.drain(a, [(x, -1), (T, 1)])   # x = entry - typed, T = typed, a = 0
+                    p.add(after, 1)
+                    with p.when(x):
+                        p.add(after, -1)
+                    p.drain(T, a)
             p.inp(disk)                             # the entry's start sector
-            with p.when(miss):
-                p.clear(x)
-            p.drain(x, sec)
+            with p.when(flags[NAME_CELLS % 2]):
+                p.drain(x, sec)
             for _ in range(ENTRY - NAME_CELLS - 1):
                 p.inp(disk)
-            p.forget(x)
-            p.clear(x)
         p.drain(sec, prompt)
-        for c in (miss, cnt, sec, T):
+        for c in (m, cnt, sec, T):
             p.set(c, 1)
 
     @p.routine

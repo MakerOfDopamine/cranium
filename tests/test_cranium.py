@@ -590,9 +590,10 @@ class Files(ScreenCase):
                       disk_typing("cat readme\n\x1b", [cranium.TABLE, cranium.FIRST_FILE], mem=None))
         busy = disk_typing("ls\n\x1b", [cranium.LISTING], busy=10, mem=None)
         # measured 18 Dec (simulator): ls 540,425 x86; cat readme 9,715,004 (the lookup 9.1 million);
-        # 1,460 per poll that finds the drive busy
+        # 1,460 per poll that finds the drive busy. After the guarded lookup (ISSUES 3.1.2, the
+        # same night): cat readme about 1.9 million, so its limit was lowered from 12 million
         self.assertLess(ls_n["x86"] - ls["x86"], 700_000, "Enter with ls")
-        self.assertLess(cat_n["x86"] - cat["x86"], 12_000_000, "Enter with cat readme")
+        self.assertLess(cat_n["x86"] - cat["x86"], 2_500_000, "Enter with cat readme")
         self.assertEqual((busy["x86"] - ls_n["x86"]) / 10, 1460, "x86 per busy poll")
         self.assertLess(len(PROG.code()) - cranium.BOOT_BYTES(PROG), 16_384, "main loop under 16 KB")
 
