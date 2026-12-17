@@ -74,8 +74,8 @@ def expected_screen(line="", panel=(), cursor_colour=0x07, clock="", mem=""):
     for i, ch in enumerate(cranium.TITLE):
         s[2 * i] = ord(ch)
     for r, text in enumerate(panel):
-        for i, ch in enumerate(text):
-            s[(cranium.PANEL + r) * 160 + 2 * i] = 0 if ch == " " else ord(ch)   # a space is left 0
+        for i, ch in enumerate(text):        # a reply's space is left 0; bytes (echo's text) are as given
+            s[(cranium.PANEL + r) * 160 + 2 * i] = ch if isinstance(text, bytes) else 0 if ch == " " else ord(ch)
     s[(cranium.PANEL + 3) * 160 + 1] = 0
     s[cranium.TOP[0] * 160 + 2 * cranium.TOP[1] + 1] = 0      # the top mark
     row = 24 * 160
@@ -350,6 +350,59 @@ def clock_typing(text, clock, **kw):
     return run(PROG, inputs=inputs, **kw)
 
 
+class Arguments(ScreenCase):
+    """Milestone 9: a word that takes an argument needs exactly one space after it; "echo " shows
+    the rest of the line on row 22, as typed (a space is a 0x20 there, not a 0)."""
+
+    def test_echo(self):
+        for arg in ("hello world 42", "x", "1 2 3", " two spaces", "abcdefghijklmnopqrstuvwxyz0123456789"):
+            with self.subTest(arg=arg):
+                self.assertScreen(typing("echo " + arg + "\n\x1b", idle=1), panel=("", "", arg.encode()))
+
+    def test_echo_with_nothing_empties_the_panel(self):
+        self.assertScreen(typing("ver\necho \n\x1b"))
+        self.assertScreen(typing("echo \nab\x1b"), line="ab")
+
+    def test_the_word_alone_and_near_words_answer_a_question_mark(self):
+        for text in ("echo", "echox", "ech", "ech o", "ecoh", "echo2", " echo x", "help ", "reboot now", "ver x"):
+            with self.subTest(line=text):
+                r = typing(text + "\n\x1b")
+                self.assertScreen(r, panel=NOT_A_COMMAND)
+
+    def test_a_full_line(self):
+        # 70 characters of argument: the text passes the reply switch's two cells on row 22,
+        # which is why echo runs after that switch
+        arg = (LONG * 2)[:cranium.LINE_MAX - 5]
+        self.assertEqual(len(arg), 70)
+        self.assertScreen(typing("echo " + arg + "\n\x1b"), panel=("", "", arg.encode()))
+        self.assertScreen(typing("echo " + arg + "xyz\n\x1b"), panel=("", "", arg.encode()))   # refused letters
+
+    def test_commands_after_echo(self):
+        self.assertScreen(typing("echo hi\nver\n\x1b"), panel=panel(cranium.TITLE))
+        self.assertScreen(typing("echo hi\nab\bc\x1b"), line="ac", panel=("", "", b"hi"))
+        self.assertScreen(typing("echo hi\necho\n\x1b"), panel=NOT_A_COMMAND)
+        self.assertScreen(typing("echo hi\necho ho\n\x1b"), panel=("", "", b"ho"))
+        self.assertScreen(typing("help\necho a\n\x1b"), panel=("", "", b"a"))
+
+    def test_costs(self):
+        empty = typing("echo \x1b", mem=None)
+        empty_n = typing("echo \n\x1b", mem=None)
+        a, a_n = typing("echo a\x1b", mem=None), typing("echo a\n\x1b", mem=None)
+        # measured 18 Dec: 7,355 x86 per unit of the letter's value (97 units for 'a'), as planned
+        # (ROADMAP.md milestone 9: 56 + 22 x 334 per unit, about 7,400)
+        per_unit = ((a_n["x86"] - a["x86"]) - (empty_n["x86"] - empty["x86"])) / ord("a")
+        self.assertTrue(7000 < per_unit < 7800, per_unit)
+        self.assertLess(len(PROG.code()) - cranium.BOOT_BYTES(PROG), 16_384, "main loop under 16 KB")
+
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_in_qemu(self):
+        q = qemu.boot(build.build_image(PROG.code(), "cranium", outdir=TMP), keys=cranium.qemu_keys("echo hi\n\x1b"))
+        self.assertTrue(q.halted)
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(panel=("", "", b"hi")))
+        self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
+        self.assertEqual(q.screen_text()[22], "hi")
+
+
 class Clock(ScreenCase):
     def test_time_shows_the_bcd_registers(self):
         r = clock_typing("time\n\x1b", [0x02, 0x12, 0x34, 0x56])
@@ -537,6 +590,8 @@ class Model(ScreenCase):
                     reply = cranium.HELP if line == "help" else "halted"
                 elif line == "ver":
                     reply = cranium.TITLE
+                elif line.startswith("echo "):
+                    reply = line[5:].encode() or None     # the text on row 22; nothing empties the panel
                 elif line not in ("", "clear"):
                     reply = "?"
                 line = ""
@@ -547,7 +602,8 @@ class Model(ScreenCase):
     def test_random_sequences(self):
         import random
         letters, words = list(cranium.SCANCODES.values()), ["help", "ver", "time", "mem", "clear", "halt", "reboot", "ha", "xyz", "c", "hel", "r",
-                                                    "memo", "verx", "timex", "rebootx"]
+                                                    "memo", "verx", "timex", "rebootx",
+                                                    "echo", "echo ", "echo hi", "echo  a1", "echox", "ech"]
         for seed in range(150):
             rng = random.Random(seed)
             codes = []

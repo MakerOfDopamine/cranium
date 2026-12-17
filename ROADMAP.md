@@ -6,6 +6,8 @@ Written overnight on 16 Dec as a plan for the next builder. Nothing in it was bu
 
 **Status (17 Dec, overnight):** the plan for the next three milestones was added: 9 (arguments), 10 (files) and 11 (`calc`), in the part "Overnight 17 Dec: arguments, files, calc" after milestone 8. None of them is built. The four milestones that were 9 to 12 are now 12 to 15 (the disk half of the old 12 is the new 10).
 
+**Status (18 Dec, overnight):** milestone 9 is built (`echo`, with the two room-making changes first). Where the build differs from the plan is in `OPEN-QUESTIONS.md` from item 50 on.
+
 A normal hobby OS grows in a known order: print text, clear the screen, read the keyboard, echo keys, edit a line, run commands, read the clock, and so on. This file puts those steps in order for Cranium, least complex first. Each step says what you see, which hardware it touches, how it fits brainfuck's prices, how it is tested, and when it is done.
 
 Numbers marked **measured** were measured tonight, in the simulator or in QEMU, with throwaway probe programs. Numbers marked **estimate** are worked out, not run. Facts marked **from memory** are not checked.
@@ -23,7 +25,7 @@ Numbers marked **measured** were measured tonight, in the simulator or in QEMU, 
 | 6 | Shell | `help`, `ver`, `clear`, `halt`, `reboot` | built (16 Dec) |
 | 7 | Clock | `time` shows hh:mm:ss from the hardware clock | built (16 Dec) |
 | 8 | Memory size and serial port | `mem` shows the RAM size; the banner also goes to COM1 | built (16 Dec) |
-| 9 | Arguments | `echo hello` shows `hello` on the panel | planned 17 Dec, next |
+| 9 | Arguments | `echo hello` shows `hello` on the panel | built (18 Dec) |
 | 10 | Files | `ls` lists the files on the disk; `cat readme` shows one | planned 17 Dec |
 | 11 | `calc` | `calc 2+3*4` shows `14` | planned 17 Dec |
 | 12 | Beep (was 9) | the PC speaker sounds | later |

@@ -75,7 +75,7 @@ So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 u
 | rows 1–19 | free; row 19 column 63's colour cell is 0: the top mark, where scans left along the panel's colour cells stop |
 | rows 20–22 | reply panel |
 | row 23 | column 0's colour cell is 0: the end mark for wiping the panel. Columns 54–57: the memory size (`mem`). Columns 59–66: the clock chip's station and counters, black on black. Columns 72–79: the clock (`time`) |
-| row 24 | input: `>` in column 0, a zero character in column 1 (the stop mark; its colour cell, `0x07` at rest, holds the reply's number while a line runs), text from column 2 |
+| row 24 | input: `>` in column 0, a zero character in column 1 (the stop mark; its colour cell, `0x07` at rest, holds the reply's number while a line runs), text from column 2 (column 2's colour cell, `0x07` at rest, is 8 while an `echo` waits for the reply to be written) |
 | `0xB8FA0` on | home |
 
 Every cell of row 24 after the cursor holds character `0x60` and colour 0 (black on black, so nothing shows). So the cursor's colour cell and the two cells after it are always a station for port `0x60`, the keyboard: `,` reads a key straight into the picture. The cursor is not a number: it is the first colour cell on row 24 that is 0, found by a scan.

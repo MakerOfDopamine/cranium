@@ -2,7 +2,7 @@
 
 An operating system written in brainfuck. The only x86 is a brainfuck interpreter in the 512-byte boot sector; everything else runs as brainfuck on the bare (virtual) machine. See `DESIGN.md`.
 
-`os/hi.py` boots and writes "Hi" on the screen. The OS itself, `os/cranium.py`, is built milestone by milestone as `ROADMAP.md` lays out: so far it clears the screen, lets you type a line (Backspace works) and runs it as a command: `help`, `ver`, `clear`, `time`, `mem`, `halt`, `reboot`. Esc also halts. The banner also goes to the debug port and the first serial port.
+`os/hi.py` boots and writes "Hi" on the screen. The OS itself, `os/cranium.py`, is built milestone by milestone as `ROADMAP.md` lays out: so far it clears the screen, lets you type a line (Backspace works) and runs it as a command: `help`, `ver`, `clear`, `time`, `mem`, `halt`, `reboot`, and `echo` with an argument (`echo hello` shows `hello`). Esc also halts. The banner also goes to the debug port and the first serial port.
 
 ```
 tools/build.py --report     # build/disk.img from os/hi.py, with a cost report

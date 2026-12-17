@@ -1,5 +1,6 @@
-"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 8: a small shell with a
-clock and the memory size. The banner also goes to the first serial port.
+"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 9: a small shell with a
+clock, the memory size and a command that takes an argument (echo). The banner also goes to the
+first serial port.
 
 The screen is cleared, with a title on row 0 and a prompt and cursor on row 24. A line goes to
 the debug port, and then a line editor runs. Letters, digits and space typed on the keyboard
@@ -12,10 +13,13 @@ refuses further letters. Enter runs the line as a command and answers in the rep
     reboot   restarts it                time     shows the hardware clock's hh:mm:ss on row 23
                                         ("?" if the clock chip is not in BCD, 24-hour mode)
     mem      shows the memory above 1 MB, in KB, in hex, on row 23 (columns 54-57)
+    echo x   shows x (the rest of the line after "echo ") on row 22
     anything else answers "?"; an empty line empties the panel
 
 A command is its whole word and nothing else: "hel", "helpx", "help " (a trailing space) and
 "reboot now" all answer "?" (OPEN-QUESTIONS 31; the table `commands` in build(), match_plan()).
+A command that takes an argument needs exactly one space after its word ("echo" alone answers
+"?"; "echo " shows nothing); a second space belongs to the argument (OPEN-QUESTIONS 41).
 Esc also halts. Keys outside the typewriter keys
 (arrows, the keypad, the media keys) send 0xE0 and a second byte; that byte is read with the
 0xE0 and dropped, keypad Enter's too (ISSUES 23, OPEN-QUESTIONS 32). build(probe=n) builds milestone 3's
@@ -125,7 +129,7 @@ PANEL = 20                    # first row of the reply panel
 TOP = (19, 63)                # its colour cell is 0: the top mark, where scans left along the
                               # colour cells stop (wipe_panel(), and files from milestone 10)
 LINE_MAX = 75                 # characters the input line holds: columns 2 to 76
-HELP = "help ver clear time mem halt reboot"
+HELP = "help ver clear time mem halt reboot echo"
 CLOCK = 72                    # row 23 column where hh:mm:ss starts
 MEM = 54                      # row 23 column where the memory size (4 hex digits) starts
 CMOS = 59                     # row 23 columns 59 to 66: the clock chip's working cells
@@ -675,11 +679,13 @@ def build(probe=None):
         "mem": (None, memory),
         "halt": ("halted", stop),
         "reboot": (None, reboot),
+        "echo ": (None, lambda: p.add(echo_flag, 1)),   # the text is copied after the reply
     }
-    plan = match_plan(commands)
+    plan = match_plan([w.rstrip() for w in commands])
     # The reply's number: 0 none, 1 "?" (no command matched), then each reply in the table.
     replies = ["?"] + [r for r, _ in commands.values() if r is not None]
-    if HELP.split() != sorted(HELP.split(), key=list(commands).index) or set(HELP.split()) != set(commands) - {""}:
+    words = [w.rstrip() for w in commands]
+    if HELP.split() != sorted(HELP.split(), key=words.index) or set(HELP.split()) != set(words) - {""}:
         raise ValueError("HELP must list every command in `commands`, in the same order")
     # past every reply's text and the loop counter reply() puts right after it (the switch's flag
     # is the column before), and near them: column 40 for "help ver clear time mem halt reboot"
@@ -687,24 +693,29 @@ def build(probe=None):
     if reply_col > 79:
         raise ValueError("a reply is too long for one panel row")
     code = colour[24, 1]                            # 0x07 at rest; the reply's number while a line runs
+    echo_flag = colour[24, 2]                       # 0x07 at rest; 8 when the line is "echo ..."
     panel_code = screen[PANEL + 2, reply_col]       # the number, moved to the panel (0 after the wipe)
 
     def node(prefix):
         """The switch on the column after `prefix` (column 2 + len(prefix)), with the column
         before it as the flag (used up by the switch one level up, so 0; column 1's zero for the
         first). A case is a letter that continues some command's word, or the cursor, which ends
-        the word there. Nothing else is a case: the default does nothing, and "?" comes later."""
+        the word there; for a word that takes an argument (written with its space in `commands`)
+        the space ends it instead, and the cursor is not a case: "echo" alone answers "?". Nothing
+        else is a case: the default does nothing, and "?" comes later."""
         col = 2 + len(prefix)
         cell, off = screen[24, col], plan.offsets.get(col, 0)
         cases = {}
         for word, (text, action) in commands.items():
-            if word == prefix:
+            if word.rstrip() == prefix:
                 def matched(text=text, action=action):
                     p.add(code, (replies.index(text) + 1 if text else 0) - 1)
                     if action:
                         action()
-                cases[(CURSOR - off) & 0xFF] = matched
-        for ch in sorted({w[len(prefix)] for w in commands if w.startswith(prefix) and len(w) > len(prefix)}):
+                end = ord(" ") if word.endswith(" ") else CURSOR
+                cases[(end - off) & 0xFF] = matched
+        stems = [w.rstrip() for w in commands]
+        for ch in sorted({w[len(prefix)] for w in stems if w.startswith(prefix) and len(w) > len(prefix)}):
             cases[(ord(ch) - off) & 0xFF] = lambda ch=ch: node(prefix + ch)
         p.switch(cell, screen[24, col - 1], cases)
         if col not in plan.offsets and prefix:
@@ -729,6 +740,35 @@ def build(probe=None):
         p.switch(panel_code, screen[PANEL + 2, reply_col - 1],
                  {i: (lambda t=t: reply(2, t)) if i else nothing for i, t in enumerate([None] + replies)})
         shift(1)
+        echo()
+
+    @p.routine
+    def echo():
+        """After "echo " (its case made column 2's colour 8): the text after the space goes to row
+        22, from column 0. It runs after the reply switch, whose two cells lie on row 22 too. The
+        cursor's colour is made 0, so a walk right along the colour cells from column 7 stops on
+        it and does not copy the '_'; each pass drains its character 334 cells left (row 22, seven
+        columns further left) and leaves 1 in its place, so that wipe_line's walk does not stop
+        early. Moving a value costs it times the distance (DESIGN.md rule 4): about 7,400 x86 per
+        unit of a character's value, so about 700,000 for a letter (ISSUES 3.1)."""
+        start = 2 + len("echo ")
+        p.add(echo_flag, -0x07)
+        with p.when(echo_flag):
+            to_cursor()
+            p.assume(cur + 1, 0x07)
+            p.set(cur + 1, 0)                       # the walk's end
+            p.goto(cur)
+            p.scan(-2, lands_at=screen[24, 1])      # every character from column 2 is non-zero
+            p.goto(colour[24, start])
+            gap = screen[24, start].addr - screen[PANEL + 2, 0].addr
+            with p.walk(2, lands_at=cur + 1, writes=[(screen[PANEL + 2, 0].addr, screen[PANEL + 3, 0].addr),
+                                                     (screen[24, start].addr, HOME)]) as at:
+                p.drain(at - 1, at - 1 - gap)
+                p.set(at - 1, 1)
+            p.set(cur + 1, 0x07)
+            p.goto(cur)
+            p.scan(-2, lands_at=screen[24, 1])
+        p.add(echo_flag, 0x07)
 
     def shift(sign):
         """Every shifted column (match_plan()) moves by OFFSET, down (sign -1) before the switches
