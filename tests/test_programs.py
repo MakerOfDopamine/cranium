@@ -136,6 +136,19 @@ class BuildTool(unittest.TestCase):
                 self.assertTrue(os.path.isfile(os.path.join(tmp, "x" + ext)), ext)
             self.assertIn("bf_fetch", open(os.path.join(tmp, "x.map")).read())
 
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_disk_tail(self):
+        """Sectors after the 64 KiB program (ISSUES 1.1.2.3): appended as given; the program part
+        and the boot sector are as without them; a tail that is not whole sectors is refused."""
+        with tempfile.TemporaryDirectory(prefix="cranium-img-") as tmp:
+            plain = open(build.build_image(b"+-", "x", outdir=tmp), "rb").read()
+            tail = bytes(range(256)) * 4
+            data = open(build.build_image(b"+-", "y", outdir=tmp, tail=tail), "rb").read()
+            self.assertEqual(data, plain + tail)
+            self.assertEqual(len(data), 131 * 512)
+            with self.assertRaises(build.BuildError):
+                build.build_image(b"+-", "z", outdir=tmp, tail=b"\1" * 100)
+
 
 if __name__ == "__main__":
     unittest.main()

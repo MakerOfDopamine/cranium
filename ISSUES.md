@@ -28,9 +28,10 @@ Measured in QEMU (17 Dec): the status port `0x1F7` reads `0x50` idle, `0xD0` (bu
 
 Measured in QEMU (17 Dec): after 10 of the 256 reads, a read command for another sector changed nothing: the status stayed `0x58` and the old sector's words kept coming. So a file cannot be left half read; milestone 10 lays sectors out so that every read takes exactly 256 bytes.
 
-#### 1.1.2.3: `tools/build.py` cannot put anything on the disk after the 64 KiB program [Open]
+#### 1.1.2.3: `tools/build.py` cannot put anything on the disk after the 64 KiB program [Resolved]
 
 `boot/boot.asm` fixes the image at 129 sectors (the boot sector and the program, padded). Files need sectors after them. Planned: a program names the bytes that follow (`DISK_TAIL`, as it names `SIM_INPUTS`) and `tools/build.py` appends them after nasm has run; the boot sector does not change. The probes did this by hand.
+Done (18 Dec): a kit program may set `DISK_TAIL` (bytes, whole sectors); `tools/build.py` appends it to the image after nasm has run, and `build_image(..., tail=...)` takes it directly. Without it the image is as before: `os/hi.py` and both examples build to the same bytes (checked by sha1), and the default build is unchanged. `tests/test_programs.py` checks the layout.
 
 #### 1.1.2.4: The simulator has no disk: it cannot tell whether the bytes fed belong to the sector asked for [Open]
 

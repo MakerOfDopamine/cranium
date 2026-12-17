@@ -8,7 +8,10 @@
 A kit program is a Python file with a function build() that returns a kit.Program. A program
 that reads ports (the keyboard) may also set SIM_INPUTS = {port: bytes}: what ',' reads in the
 simulator runs below (the profile and --report). Without it every ',' reads 0xFF, and a
-program that waits for a key spins until the instruction limit.
+program that waits for a key spins until the instruction limit. It may also set DISK_TAIL =
+bytes: what goes on the disk after the 64 KiB program, from sector 129 on (whole sectors of 512
+bytes), for a program that reads the disk through its ports (ISSUES 1.1.2.3). The boot sector
+still loads only the 64 KiB after itself.
 Next to the image this writes what the viewer (tools/viewer) looks for:
     <name>.map       the boot sector's labels (from nasm)
     <name>.bf.json   which registers hold the brainfuck instruction pointer and the head
@@ -67,8 +70,20 @@ def sim_inputs(mod):
     return dict(getattr(mod, "SIM_INPUTS", None) or {})
 
 
-def build_image(code: bytes, name="disk", outdir=None, listing=None):
-    """Assemble boot sector + program into <outdir>/<name>.img. Returns the image path."""
+SECTOR = 512
+
+
+def disk_tail(mod):
+    """What the program puts on the disk after itself (bytes), if anything."""
+    tail = bytes(getattr(mod, "DISK_TAIL", None) or b"")
+    if len(tail) % SECTOR:
+        raise BuildError(f"DISK_TAIL is {len(tail)} bytes, not whole sectors of {SECTOR}")
+    return tail
+
+
+def build_image(code: bytes, name="disk", outdir=None, listing=None, tail=b""):
+    """Assemble boot sector + program into <outdir>/<name>.img, then append `tail` (whole
+    sectors: the disk from sector 129 on). Returns the image path."""
     outdir = outdir or os.path.join(ROOT, "build")
     os.makedirs(outdir, exist_ok=True)
     check_program(code)
@@ -84,6 +99,11 @@ def build_image(code: bytes, name="disk", outdir=None, listing=None):
     os.remove(inc)
     if r.returncode:
         raise BuildError("nasm failed:\n" + r.stderr)
+    if tail:
+        if len(tail) % SECTOR:
+            raise BuildError(f"the disk tail is {len(tail)} bytes, not whole sectors of {SECTOR}")
+        with open(base + ".img", "ab") as f:
+            f.write(tail)
     with open(base + ".bf.json", "w") as f:
         json.dump(BF_JSON, f, indent=2)
         f.write("\n")
@@ -120,20 +140,21 @@ def main():
     ap.add_argument("--report", action="store_true", help="run the program in the simulator and print its cost report")
     args = ap.parse_args()
     try:
-        inputs = None
+        inputs, tail = None, b""
         if args.source.endswith(".py"):
             mod = load_kit_module(args.source)
-            prog, inputs = mod.build(), sim_inputs(mod)
+            prog, inputs, tail = mod.build(), sim_inputs(mod), disk_tail(mod)
             code, listing = prog.code(), prog.listing()
         else:
             prog, listing = None, None
             code = open(args.source, "rb").read()
-        img = build_image(code, args.name, listing=listing)
+        img = build_image(code, args.name, listing=listing, tail=tail)
         if prog is not None:
             write_profile(prog, os.path.splitext(img)[0] + ".prof.json", inputs)
     except BuildError as e:
         sys.exit(f"build failed: {e}")
-    print(f"{img}: boot sector + {len(code)} bytes of brainfuck")
+    print(f"{img}: boot sector + {len(code)} bytes of brainfuck" +
+          (f", then {len(tail) // SECTOR} sectors of data" if tail else ""))
     if args.report and prog is not None:
         from kit.report import run_report
         if inputs:
