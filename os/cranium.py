@@ -646,16 +646,20 @@ def build(probe=None):
         """Rows 20 to 22, and row 19 after the top mark: every character 0. The head finds the
         panel by scans, which are fewer bytes than the straight run of about 800 '<' from home
         (ISSUES 1.2.1.1.9): left along row 24's characters to column 1's zero (every character
-        from column 2 on is a letter, the cursor or 0x60), a fixed step to row 22 column 79's
-        colour, and left along the panel's colour cells to the top mark. Then a walk right clears
-        the characters; it stops on row 23 column 0's colour (0)."""
+        from column 2 on is a letter, the cursor or 0x60), then a fixed step to row 22 column 79's
+        colour. A walk left along the panel's colour cells clears the characters and stops on the
+        top mark. The way back is a scan right in strides of 5 columns, which tests only colour
+        cells that are 0x07 (the panel's, and row 23's columns 3 to 43) until row 23 column 48's,
+        which is 0 at rest (calc's countdown, black on black): fewer x86 than scanning the whole
+        panel to find the top mark and walking back, and it ends 96 cells nearer the input row
+        (ISSUES 1.2.1.1.11)."""
         p.goto(screen[24, 79])
         p.scan(-2, lands_at=screen[24, 1])
         p.goto(colour[PANEL + 2, 79])
-        p.scan(-2, lands_at=colour[TOP])
-        p.goto(colour[TOP] + 2)
-        with p.walk(2, lands_at=colour[PANEL + 3, 0], writes=[(screen[TOP].addr + 2, screen[PANEL + 3, 0].addr)]) as at:
+        with p.walk(-2, lands_at=colour[TOP], writes=[(screen[TOP].addr + 2, screen[PANEL + 3, 0].addr)]) as at:
             p.clear(at - 1)
+        p.goto(colour[TOP] + 10)
+        p.scan(10, lands_at=colour[PANEL + 3, ANSWER + 3])
 
     @p.routine
     def reply(row, text):
