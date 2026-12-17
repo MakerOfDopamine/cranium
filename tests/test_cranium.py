@@ -631,12 +631,16 @@ class Files(ScreenCase):
 
 def calc_value(expr):
     """What calc shows for an expression: its own machine, in Python (ROADMAP.md milestone 11).
-    None for "?"."""
-    acc, term, num = 0, 1, 0
+    None for "?". Every operator needs a number after it; only the first number may be left out,
+    and is then 0 (ISSUES 27)."""
+    acc, term, num, after_op = 0, 1, 0, False
     for ch in expr + "_":
         if ch.isdigit():
-            num = (num * 10 + int(ch)) % 256
+            num, after_op = (num * 10 + int(ch)) % 256, False
         elif ch in "*x+-_":
+            if after_op:
+                return None
+            after_op = True
             term, num = term * num % 256, 0
             if ch in "+-_":
                 acc, term = (acc + term) % 256, (255 if ch == "-" else 1)
@@ -649,9 +653,13 @@ class Calc(ScreenCase):
     """Milestone 11: calc works out + - * (and x for times) on numbers 0 to 255, wrapping, with
     * first, and shows the answer on row 23 until the next calc."""
     EXPRESSIONS = {"2+3*4": 14, "7": 7, "": 0, "10*10+5": 105, "255": 255, "9-4": 5, "2*3*4+5*6-1": 53,
-                   "100+100+100": 44, "3-5": 254, "12*12": 144, "2+x": 2, "200-45*3": 65, "15*17": 255,
-                   "2x3": 6, "2*-3": 253, "-3": 253, "256": 0, "0": 0, "99": 99, "1+": 1, "+": 0,
-                   "2+a": None, "12a3": None, "1 + 2": None, "a": None}
+                   "100+100+100": 44, "3-5": 254, "12*12": 144, "200-45*3": 65, "15*17": 255,
+                   "2x3": 6, "-3": 253, "256": 0, "0": 0, "99": 99,
+                   "2+a": None, "12a3": None, "1 + 2": None, "a": None,
+                   # an operator needs a number after it (ISSUES 27); the first one may be left out
+                   "2*-3": None, "2x-3": None, "1**2": None, "1--2": None, "1-+2": None, "2*+3": None,
+                   "1++2": None, "2+x": None, "1+": None, "2*": None, "2-": None, "+": None, "-": None,
+                   "*": None, "+3": 3, "*3": 0, "x3": 0, "-0": 0, "0*-1": None}
 
     def test_expressions(self):
         for expr, want in self.EXPRESSIONS.items():

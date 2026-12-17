@@ -18,7 +18,8 @@ refuses further letters. Enter runs the line as a command and answers in the rep
     ls       shows the names of the files on the disk (rows 20-22)
     cat x    shows file x (its three lines, on rows 20-22); "?" if there is no such file
     calc x   works out x (digits, + - * and x for times, * first; numbers 0 to 255, wrapping) and
-             shows it on row 23 (columns 45-47) until the next calc; "?" for anything else
+             shows it on row 23 (columns 45-47) until the next calc; "?" for anything else,
+             and for an operator with no number after it ("2*-3", "1+": ISSUES 27)
     anything else answers "?"; an empty line empties the panel
 
 A command is its whole word and nothing else: "hel", "helpx", "help " (a trailing space) and
@@ -877,6 +878,7 @@ def build(probe=None):
     dig, go = screen[24, 6], colour[24, 6]          # the digit read; "go on" (the loop's cell)
     window, wflag = screen[24, 7], colour[24, 7]    # the window; the switch's flag
     ended = screen[24, 1]                           # "the expression ended well" (column 1's zero)
+    ok = calc_flag                                  # 1 while calc runs: no operator lacked a number
     machine = (acc, r, tmp, num, term, f_sub, f_add, f_op, dig, go, wflag)
 
     @p.routine
@@ -889,14 +891,22 @@ def build(probe=None):
         num = num * 10 + d. '*' (or 'x'): term = term * num, num = 0. '+', '-' and the end: the
         same, then acc = acc + term, and term starts again at 1, or at 255 after a '-' (cells
         wrap at 256, so multiplying by 255 subtracts). Anything else stops it with "?". The
-        answer goes to row 23 (show_answer())."""
+        answer goes to row 23 (show_answer()).
+        Every operator needs a number after it: an operator right after an operator, or at the
+        end, answers "?" (ISSUES 27: "2*-3" was 253). Only the first number may be left out, and
+        then it is 0, as for "calc " alone: "-3" is 253. r carries "the last character was an
+        operator" from one step to the next (it is drained into tmp first, since the product
+        uses r); such a step clears ok (the prompt's colour cell, the `when` that runs calc: 1
+        until then), and the answer is shown only if ok is still 1."""
         for c in machine:
             p.forget(c)
             p.clear(c)
         p.set(term, 1)
+        p.forget(r)
         p.set(go, 1)
         with p.loop(go):
             p.add(go, -1)
+            p.drain(r, tmp)                         # tmp: the last character was an operator
             calc_step()
             p.forget(go)
             with p.when(go):
@@ -906,9 +916,10 @@ def build(probe=None):
             p.forget(go)
         p.forget(ended)
         with p.when(ended):
-            show_answer()
-            p.add(code, -1)                         # no reply ("?" was 1)
             p.add(window, CURSOR - 1)
+            with p.when(ok):                        # no operator without a number after it
+                show_answer()
+                p.add(code, -1)                     # no reply ("?" was 1)
         p.add(window, 1)                            # used up by the switch: the cursor, or not 0
         for c in machine:
             p.set(c, 0x07 if c in (r, wflag) else 1)
@@ -941,6 +952,8 @@ def build(probe=None):
         for c in (dig, go, f_op, f_add, f_sub, ended):
             p.forget(c)
         with p.when(f_op):                          # term = term * num; num = 0
+            with p.when(tmp):                       # an operator (or the end) after an operator
+                p.clear(ok)
             p.forget(num)
             p.forget(term)
             p.forget(r)
@@ -950,6 +963,8 @@ def build(probe=None):
                 p.drain(tmp, num)
             p.clear(num)
             p.drain(r, term)
+            p.add(r, 1)                             # this character is an operator
+        p.clear(tmp)                                # (after a digit: tmp may still be 1)
         with p.when(f_add):                         # acc = acc + term; term = 1
             p.forget(term)
             p.forget(acc)

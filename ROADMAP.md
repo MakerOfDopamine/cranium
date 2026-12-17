@@ -526,7 +526,7 @@ Rules for the new words (decision 3):
 **Risks:**
 - This is the milestone the limit is most likely to stop. If it does not fit after reserve 2, it waits for decision 1.
 - Five more cases in the key loop make every key byte about 1,250 x86 dearer (estimate), `calc` or not.
-- A `-` right after `*` gives a wrong answer, not `?` (`2*-3` is `253`).
+- A `-` right after `*` gives a wrong answer, not `?` (`2*-3` is `253`). *(18 Dec: now `?`, as is any operator with no number after it; only the first number may be left out, and is then 0. ISSUES 27.)*
 
 ## Kit and tool additions for 9 to 11
 
