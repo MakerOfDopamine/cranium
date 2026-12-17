@@ -364,6 +364,16 @@ class Arguments(ScreenCase):
             with self.subTest(arg=arg):
                 self.assertScreen(typing("echo " + arg + "\n\x1b", idle=1), panel=("", "", arg.encode()))
 
+    def test_echo_every_key_and_runs_of_spaces(self):
+        # every character the keyboard types (the keypad's + - * and the main '-' too), and
+        # spaces anywhere in the argument, at the end of it, or as all of it
+        every = "abcdefghijklmnopqrstuvwxyz0123456789 +-*"
+        for arg in (every, every[::-1], "  a  b  ", " " * 70, "*" * 70):
+            with self.subTest(arg=arg):
+                self.assertScreen(typing("echo " + arg + "\n\x1b"), panel=("", "", arg.encode()))
+        codes = cranium.scancodes("echo a") + [0x0C, 0x8C, 0x0D, 0x8D] + cranium.scancodes("b\n\x1b")
+        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes)), panel=("", "", b"a-+b"))
+
     def test_echo_with_nothing_empties_the_panel(self):
         self.assertScreen(typing("ver\necho \n\x1b"))
         self.assertScreen(typing("echo \nab\x1b"), line="ab")
@@ -406,6 +416,10 @@ class Arguments(ScreenCase):
         self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(panel=("", "", b"hi")))
         self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
         self.assertEqual(q.screen_text()[22], "hi")
+        every = "abcdefghijklmnopqrstuvwxyz0123456789 +-*"
+        q = qemu.boot(build.build_image(PROG.code(), "cranium", outdir=TMP), keys=cranium.qemu_keys("echo " + every + "\n\x1b"))
+        self.assertTrue(q.halted)
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(panel=("", "", every.encode())))
 
 
 def disk_typing(text, sectors, busy=0, files=None, **kw):
@@ -496,6 +510,67 @@ class Files(ScreenCase):
         inputs[0x71] = bytes([0x02, 0x12, 0x34, 0x56])
         self.assertScreen(run(PROG, inputs=inputs), clock="12:34:56", panel=())   # time empties the panel
 
+    def test_more_names_that_are_not_files(self):
+        """Names with characters no file name has (+ - * and a space inside), two spaces after
+        the word, a name the length of the whole line."""
+        for name in ("+", "-", "*", "read me", "readme+", " ", "  readme", "x" * 70):
+            with self.subTest(name=name):
+                r = disk_typing("cat " + name + "\n\x1b", [cranium.TABLE])
+                self.assertScreen(r, panel=NOT_A_COMMAND)
+                self.assertEqual(sectors_asked(r), [cranium.TABLE])
+
+    def test_typing_clear_and_ls_after_cat(self):
+        tl = [cranium.TABLE, cranium.FIRST_FILE]
+        self.assertScreen(disk_typing("cat readme\nab\bc\x1b", tl), line="ac", panel=shown("readme"))
+        self.assertScreen(disk_typing("cat notes\nclear\nxy\x1b", [cranium.TABLE, cranium.FIRST_FILE + 1]), line="xy")
+        self.assertScreen(disk_typing("cat readme\n\n\x1b", tl))             # an empty line empties it too
+        self.assertScreen(disk_typing("ls\ncat readme\n\x1b", [cranium.LISTING] + tl), panel=shown("readme"))
+        self.assertScreen(disk_typing("cat readme\ncat readm\n\x1b", tl + [cranium.TABLE]), panel=NOT_A_COMMAND)
+        self.assertScreen(disk_typing("cat readme\necho x\n\x1b", tl), panel=("", "", b"x"))
+        self.assertScreen(disk_typing("cat hello\ncalc 6*7\n\x1b", [cranium.TABLE, cranium.FIRST_FILE + 2]), answer=42)
+
+    def disk_run(self, text, status, data):
+        """Type text with the disk's status port and data port fed as given."""
+        inputs = cranium.key_inputs(cranium.scancodes(text))
+        inputs[0x1F7], inputs[0x1F0] = bytes(status), bytes(data)
+        return run(PROG, inputs=inputs)
+
+    def test_a_slow_drive_and_other_status_values(self):
+        """The wait polls until the status is exactly 0x58 (ISSUES 1.1.2.1): 2,000 busy polls, and
+        status values with the error bit or other bits set before it, change nothing."""
+        s = cranium.disk_sectors()
+        for status in ([cranium.DISK_BUSY] * 2000 + [cranium.DISK_READY]) * 2, \
+                [0x51, 0x21, 0x01, 0x59, 0x5A, 0x50, 0x08, 0xD8, 0x00, 0xFF, 0x58, 0x58]:
+            r = self.disk_run("cat readme\n\x1b", status, s[cranium.TABLE] + s[cranium.FIRST_FILE])
+            self.assertScreen(r, panel=shown("readme"))
+
+    def test_every_byte_value_in_a_sector(self):
+        # the sector goes into the screen as it comes: bytes 0 to 15 on row 19 after the top
+        # mark, the rest on rows 20 to 22; no colour changes
+        s = cranium.disk_sectors()
+        r = self.disk_run("cat readme\n\x1b", [0x58, 0x58], s[cranium.TABLE] + bytes(range(256)))
+        scr = bytes(r["peek"][0])
+        self.assertEqual(scr[19 * 160 + 128:19 * 160 + 160:2], bytes(range(16)))
+        self.assertEqual(scr[20 * 160:23 * 160:2], bytes(range(16, 256)))
+        self.assertEqual(scr[19 * 160 + 129:23 * 160:2], bytes([0x07]) * 256)
+
+    def test_only_the_name_bytes_of_an_entry_are_compared(self):
+        """Any bytes in an entry's length and spare fields, and entries of random bytes, change
+        nothing; an entry that matches gives its own start sector."""
+        import random
+        s = cranium.disk_sectors()
+        table, rng = bytearray(s[cranium.TABLE]), random.Random(1)
+        for e in range(cranium.ENTRIES):            # a file's entry: after its sector; the rest: all
+            for k in range(cranium.NAME_CELLS + 1 if e < len(cranium.FILES) else 0, cranium.ENTRY):
+                table[cranium.ENTRY * e + k] = rng.randrange(256)
+        table[cranium.ENTRY * 15:cranium.ENTRY * 15 + 10] = b"zz_`````" + bytes([cranium.FIRST_FILE + 2, 1])
+        for i, name in enumerate(list(cranium.FILES) + ["zz", "nosuch"]):
+            with self.subTest(name=name):
+                sector = {"zz": cranium.FIRST_FILE + 2, "nosuch": None}.get(name, cranium.FIRST_FILE + i)
+                r = self.disk_run("cat " + name + "\n\x1b", [0x58, 0x58], bytes(table) + s.get(sector, b""))
+                self.assertScreen(r, panel=shown("hello" if name == "zz" else name) if sector else NOT_A_COMMAND)
+                self.assertEqual(sectors_asked(r), [cranium.TABLE] + ([sector] if sector else []))
+
     def test_the_layout_on_the_disk(self):
         tail = cranium.DISK_TAIL
         self.assertEqual(len(tail), (cranium.TABLE + 1 - cranium.FIRST_FILE) * 512)
@@ -531,6 +606,14 @@ class Files(ScreenCase):
                 self.assertTrue(q.halted)
                 self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(panel=want))
                 self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
+
+    @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
+    def test_in_qemu_typing_after_ls_and_cat(self):
+        img = build.build_image(PROG.code(), "cranium-disk", outdir=TMP, tail=cranium.DISK_TAIL)
+        q = qemu.boot(img, keys=cranium.qemu_keys("ls\ncat readme\nab\x1b"))
+        self.assertTrue(q.halted)
+        self.assertEqual(q.mem[SCREEN:SCREEN + 4000], expected_screen(line="ab", panel=shown("readme")))
+        self.assertEqual(q.mem[cranium.HOME:cranium.HOME + cranium.HOME_CELLS], expected_home())
 
 
 def calc_value(expr):
@@ -594,6 +677,21 @@ class Calc(ScreenCase):
         self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes + cranium.scancodes("\n\x1b"))), answer=4)
         self.assertScreen(typing("+-*x\x1b"), line="+-*x")
         self.assertScreen(typing("help+\n\x1b"), panel=NOT_A_COMMAND)
+
+    def test_every_digit_and_operator_key(self):
+        # 1234567890 wraps to 210; the main '-' (0x0C) and '=' (0x0D, which types '+') between them
+        codes = cranium.scancodes("calc 1234567890+1") + [0x0C, 0x8C] + cranium.scancodes("2") + [0x0D, 0x8D] + \
+            cranium.scancodes("3-4*5x6")
+        self.assertEqual(calc_value("1234567890+1-2+3-4*5x6"), 92)
+        self.assertScreen(run(PROG, inputs=cranium.key_inputs(codes + cranium.scancodes("\n\x1b"))), answer=92)
+
+    def test_backspace_and_commands_after_calc(self):
+        self.assertScreen(typing("calc 12\b\b34\n\x1b"), answer=34)
+        self.assertScreen(typing("calc \b5\n\x1b"), panel=NOT_A_COMMAND)       # "calc5"
+        self.assertScreen(typing("calc 2+3\nab\x1b"), answer=5, line="ab")
+        self.assertScreen(typing("calc 2+3\nclear\n\x1b"), answer=5)
+        self.assertScreen(typing("calc 9\necho a\n\x1b"), answer=9, panel=("", "", b"a"))
+        self.assertScreen(disk_typing("calc 9\nls\n\x1b", [cranium.LISTING]), answer=9, panel=(b"readme  notes  hello",))
 
     def test_costs(self):
         # measured 18 Dec (simulator): Enter with calc 2+3*4 535,024 x86; calc 200-45*3 3,419,721

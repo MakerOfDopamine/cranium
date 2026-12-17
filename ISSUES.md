@@ -44,6 +44,7 @@ Its `,` has one queue of bytes per port. A test feeds port `0x1F7` (status) and 
 
 The wait of milestone 10 polls until the status is exactly `0x58`. A machine with no IDE disk there (or one that shows other status values) would hang in `ls` and `cat`, and Esc is not looked at meanwhile. The same kind of risk as the keyboard's (19). Not built yet; accepted as the default in `OPEN-QUESTIONS.md` 47.
 Built as planned (18 Dec): the wait in `disk_pass()` polls for exactly `0x58`; with no disk, `ls` and `cat` hang.
+Measured (18 Dec, simulator, the overnight test pass): the same holds for a drive that reports an error. With the error bit set (`0x51`, `0x21`, `0x01`) for ever, `cat readme` runs to the instruction limit; such values fed before `0x58`, and 2,000 busy polls, change nothing (`tests/test_cranium.py`, `Files.test_a_slow_drive_and_other_status_values`). Not changed: a way out (Esc, or giving up after an error) costs bytes in the wait, and 233 are free.
 
 ### 1.1.3: `.` and `,` read the port number wrongly at a 64 KiB boundary [Open]
 
