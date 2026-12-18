@@ -329,7 +329,6 @@ class Shell(ScreenCase):
         a = typing("a\x1b", mem=None)
         help_ = typing("help\n\x1b", mem=None)
         help_typed = typing("help\x1b", mem=None)
-        self.assertLess(len(PROG.code()) - cranium.BOOT_BYTES(PROG), 16_384, "main loop under 16 KB")
         self.assertLess(a["x86"] - esc["x86"], 300_000, "a letter: press and release")
         self.assertLess(help_["x86"] - help_typed["x86"], 600_000, "Enter, running help")
 
@@ -407,7 +406,6 @@ class Arguments(ScreenCase):
         # (ROADMAP.md milestone 9: 56 + 22 x 334 per unit, about 7,400)
         per_unit = ((a_n["x86"] - a["x86"]) - (empty_n["x86"] - empty["x86"])) / ord("a")
         self.assertTrue(7000 < per_unit < 7800, per_unit)
-        self.assertLess(len(PROG.code()) - cranium.BOOT_BYTES(PROG), 16_384, "main loop under 16 KB")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_in_qemu(self):
@@ -595,7 +593,6 @@ class Files(ScreenCase):
         self.assertLess(ls_n["x86"] - ls["x86"], 700_000, "Enter with ls")
         self.assertLess(cat_n["x86"] - cat["x86"], 2_500_000, "Enter with cat readme")
         self.assertEqual((busy["x86"] - ls_n["x86"]) / 10, 1460, "x86 per busy poll")
-        self.assertLess(len(PROG.code()) - cranium.BOOT_BYTES(PROG), 16_384, "main loop under 16 KB")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_in_qemu(self):
@@ -721,7 +718,6 @@ class Calc(ScreenCase):
         for expr, most in (("2+3*4", 700_000), ("200-45*3", 4_000_000)):
             t, tn = typing("calc " + expr + "\x1b", mem=None), typing("calc " + expr + "\n\x1b", mem=None)
             self.assertLess(tn["x86"] - t["x86"], most, expr)
-        self.assertLess(len(PROG.code()) - cranium.BOOT_BYTES(PROG), 16_384, "main loop under 16 KB")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_in_qemu(self):
@@ -807,7 +803,6 @@ class MemoryAndSerial(ScreenCase):
         m = clock_typing("mem\x1b", [0xFF, 0xFF], mem=None)
         mn = clock_typing("mem\n\x1b", [0xFF, 0xFF], mem=None)
         self.assertLess(mn["x86"] - m["x86"], 2_500_000, "Enter with mem, FFFF")
-        self.assertLess(len(PROG.code()) - cranium.BOOT_BYTES(PROG), 16_384, "main loop under 16 KB")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_in_qemu(self):
@@ -1002,9 +997,11 @@ class Model(ScreenCase):
         esc = typing("\x1b", mem=None)
         a = typing("a\x1b", mem=None)
         enter = typing("\n\x1b", mem=None)
+        # Milestone R1 (19 Dec): the limits for a letter and an empty line were lowered to 75,000
+        # and 200,000 with the three loops (OPEN-QUESTIONS 62; the class Room has the rest).
         self.assertLess(esc["x86"], 8_500_000, "boot, then Esc")
-        self.assertLess(a["x86"] - esc["x86"], 90_000, "a letter: press and release")
-        self.assertLess(enter["x86"] - esc["x86"], 300_000, "Enter on an empty line")
+        self.assertLess(a["x86"] - esc["x86"], 75_000, "a letter: press and release")
+        self.assertLess(enter["x86"] - esc["x86"], 200_000, "Enter on an empty line")
 
     @unittest.skipUnless(HAVE_QEMU, "needs QEMU and nasm")
     def test_keys_sent_with_no_gap(self):
@@ -1019,6 +1016,52 @@ class Model(ScreenCase):
         self.assertEqual(q.screen_text()[24][:13], "> abcdefghxy_")
         self.assertEqual(q.screen_text()[22], "?")      # "verify" is not "ver"
         self.assertEqual(q.screen_text()[23][cranium.MEM:cranium.MEM + 4], "3C00")
+
+
+class Room(ScreenCase):
+    """The limits that replaced the 16 KB test (milestone R1, ROADMAP.md "Room to grow";
+    OPEN-QUESTIONS 62). A loop's ']' scans back over all of it on every pass, about 5 x86 a byte,
+    so each loop's bytes and the cheapest thing that runs it are the same limit seen twice: the
+    byte limit says which loop grew, the x86 limit catches cost that is not bytes. Figures in
+    the comments are simulator measurements of 19 Dec."""
+
+    def test_sizes(self):
+        outer, line, keys = (size for _, _, size in cranium.LOOP_SPANS(PROG))
+        # the whole program: 29,429 bytes; what the boot sector loads less 4 KiB of headroom
+        self.assertLessEqual(len(PROG.code()), build.PROGRAM_MAX - 4096, "the whole program")
+        self.assertLess(keys, 2_700, "the key loop's bytes")             # 2,316
+        self.assertLess(line, 8_192, "the line loop's bytes")            # 5,674
+        self.assertLess(outer, 32_768, "the outer loop's bytes (the commands' code and the line loop)")   # 15,829
+
+    def test_costs(self):
+        esc = typing("\x1b", mem=None)
+        a, enter = typing("a\x1b", mem=None), typing("\n\x1b", mem=None)
+        zz, zz_n = typing("zz\x1b", mem=None), typing("zz\n\x1b", mem=None)
+        ver, ver_n = typing("ver\x1b", mem=None), typing("ver\n\x1b", mem=None)
+        self.assertLess(a["x86"] - esc["x86"], 75_000, "a letter: press and release")          # 67,029
+        self.assertLess(enter["x86"] - esc["x86"], 200_000, "Enter on an empty line")         # 160,815
+        self.assertLess(zz_n["x86"] - zz["x86"], 220_000, "Enter on a word that is no command")   # 182,594
+        self.assertLess(ver_n["x86"] - ver["x86"], 520_000, "Enter with ver, the cheapest command")   # 319,252
+
+    def test_code_among_the_commands_costs_a_key_and_an_empty_line_nothing(self):
+        """4,096 bytes of code that never runs, among the commands' code (build(filler=n)): a letter
+        and an Enter on an empty line cost exactly what they cost without it. This fails if a
+        command's code slips back into the line loop or the key loop."""
+        big = cranium.build(filler=4096)
+        self.assertGreaterEqual(len(big.code()) - len(PROG.code()), 4096)
+        (o1, l1, k1), (o2, l2, k2) = ((s for _, _, s in cranium.LOOP_SPANS(q)) for q in (PROG, big))
+        self.assertEqual((l2, k2), (l1, k1), "the line loop and the key loop are as they were")
+        self.assertGreaterEqual(o2 - o1, 4096, "the filler is in the outer loop")
+        for prog in (PROG, big):
+            self.assertScreen(typing("ver\nab\x1b", prog=prog), line="ab", panel=panel(cranium.TITLE))
+        costs = []
+        for prog in (PROG, big):
+            esc, a, enter = (typing(t, prog=prog, mem=None)["x86"] for t in ("\x1b", "a\x1b", "\n\x1b"))
+            ver, ver_n = (typing(t, prog=prog, mem=None)["x86"] for t in ("ver\x1b", "ver\n\x1b"))
+            costs.append((a - esc, enter - esc, ver_n - ver))
+        self.assertEqual(costs[1][:2], costs[0][:2], "a letter, and Enter on an empty line")
+        # and a command does pay for it: about 10 x86 a byte (5 skipping it, 5 scanning it back)
+        self.assertGreater(costs[1][2] - costs[0][2], 9 * 4096, "Enter with ver")
 
 
 class Tools(unittest.TestCase):

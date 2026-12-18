@@ -562,7 +562,7 @@ They mirror `OPEN-QUESTIONS.md`, "Overnight 17 Dec: arguments, files, calc". Eac
 
 ## Room to grow (milestones R1 to R3)
 
-Written on 19 Dec, early morning, as the plan for the next builder. Nothing in this part is built. You said of the 16 KB limit: "this seems like a good project to work on for this night. expand this limit". Numbers marked **measured** were measured that night in the simulator, on copies of `os/cranium.py` at 15fb3f0 kept in the scratchpad (their core is in appendix 3). Numbers marked **estimate** are worked out, not run. Times assume QEMU runs about 2 billion x86 a second, which is rough.
+Written on 19 Dec, early morning, as the plan for the next builder. R1 was built the same night (see "Built" at the end of R1); R2 and R3 are not. You said of the 16 KB limit: "this seems like a good project to work on for this night. expand this limit". Numbers marked **measured** were measured that night in the simulator, on copies of `os/cranium.py` at 15fb3f0 kept in the scratchpad (their core is in appendix 3). Numbers marked **estimate** are worked out, not run. Times assume QEMU runs about 2 billion x86 a second, which is rough.
 
 These come before milestone 12 because every later milestone adds command code, and 757 bytes are free.
 
@@ -680,6 +680,17 @@ What rings do not fix:
 - `help`'s line holds about four more words (ISSUES 29), and a reply's number costs about 4,650 x86 per unit (worked out, ISSUES 3.1.3). Both are met before any limit on bytes.
 
 ### Milestone R1: rings
+
+**Built (19 Dec, overnight).** Not quite as the prototype: byte-tuned until every command is cheaper than before R1, not 15,100 x86 dearer. What changed against appendix 3 (all measured in the simulator, against a1ee292):
+
+- Enter marks the line by making row 24 column 1's zero character 1, where its scan back to the cursor stops anyway, instead of a home cell: the key loop is the same 2,316 bytes and costs the same (one `+` moved). So the line loop's and the outer loop's `]` both sit at row 24's start, next to the tree, and a command no longer pays two trips between home and row 24 (about 3,600 x86).
+- One cell for both outer loops (`again`, row 23 column 74's colour), and the flags beside it (columns 75 to 79). No new home cell (`HOME_CELLS` stays 15); home `+7` (`entered`) is unused now.
+- The line is wiped once, at the start of each pass of the line loop (at boot that wipes the empty line), so there is one copy of `wipe_line` in the loops, not two.
+- halt and reboot no longer walk home from inside the tree (about 300 bytes each that every Enter scanned): their cases set a flag, both loops end, reboot's `0xFE` is written in the commands' code by scans, and after the loops `alive` still 1 means their line is to wipe.
+- `wipe_panel` starts at row 24 column 1, so it no longer scans home to row 24 (78 steps).
+- The `?` reply: a scan along row 23's colours 9 columns a step, the `?` by a loop, back by scans (283 bytes; the prototype's 419).
+
+Result (spec `tools/compare/specs/os_rings.py`, 69 scripts, same job on all): "Mixed", 0.2% fewer x86 in total, cheaper on 22 scripts and dearer on 47. Each dearer script is dearer by the same one-off cost of about 9,700 x86 at boot and Esc (the first pass wipes the empty line, about 5,300, and walks between home and row 24), and reboot by about 12,000. Per event: a letter 67,029 (unchanged), Enter on an empty line 266,507 → 160,815, an unknown word 280,627 → 182,594, `clear` 294,484 → 188,792, `help` 479,926 → 479,122, `ver` 320,056 → 319,252, `time` 705,506 → 704,725, `cat readme` 1,883,628 → 1,882,818, `calc 2+3*4` 522,845 → 522,037, boot-then-Esc 8,172,260 → 8,181,955. Program 28,654 → 29,429 bytes; the key loop 2,316, the line loop 5,674, the outer loop 15,829. `OPEN-QUESTIONS.md` 61, 62 and 68 on.
 
 **You see:** nothing new. Every line answers as before.
 

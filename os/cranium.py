@@ -1,6 +1,7 @@
-"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 11: a small shell with a
-clock, the memory size, a command that takes an argument (echo), read-only files on the disk
-(ls, cat) and a calculator (calc). The banner also goes to the first serial port.
+"""Cranium: the OS. ROADMAP.md lays out the milestones; this is milestone 11, with R1 (room to
+grow: three loops): a small shell with a clock, the memory size, a command that takes an argument
+(echo), read-only files on the disk (ls, cat) and a calculator (calc). The banner also goes to the
+first serial port.
 
 The screen is cleared, with a title on row 0 and a prompt and cursor on row 24. A line goes to
 the debug port, and then a line editor runs. Letters, digits, space and + - * (the keypad's,
@@ -62,13 +63,31 @@ ISSUES 19). The wait loop polls until the status is exactly 0x1D: a controller t
 the commands and shows other values would leave the shell waiting for ever (ISSUES 19.1).
 
 The cursor is not a number but a place: the first colour cell on row 24 that is 0 is the one
-after the cursor's, and a scan finds it. Every pass of the main loop waits at home for a key,
+after the cursor's, and a scan finds it. Every pass of the key loop waits at home for a key,
 goes to row 24's start (a fixed 159 cells), scans to the cursor, reads the key into the cursor's
 colour cell (c+1; the station is c+1, c+2, c+3), handles it there, and scans on to home (the
-first zero character cell after the cursor is home's pad). That is the inner of two loops: Enter
-and Esc end it, and the outer loop runs the line (after Enter) and starts it again. Every byte of
-a loop is scanned by its `]` on every pass, so keeping the command code out of the inner loop
-makes a key byte about three times cheaper. Around the cursor's character cell c:
+first zero character cell after the cursor is home's pad).
+
+Every byte of a loop is scanned by its `]` on every pass, and code after a loop's `]` costs
+nothing while that loop goes round. So the main loop is three loops, nested by how often their
+code runs (ROADMAP.md, "Room to grow", milestone R1; main_loop()):
+
+    the key loop      every key byte; Enter and Esc end it
+    the line loop     around it: wipes the line, waits for keys, and after Enter wipes the panel
+                      and matches the line (the tree). A line that needs no command's code (empty,
+                      "clear", or no command: "?") is finished there and the line loop goes on.
+    the outer loop    around that, after the line loop's end: the commands' code (run_command()),
+                      reached only when a command matched; then the line loop again.
+
+So a key byte scans only the key loop (2,316 bytes), an empty line or an unknown word only the
+line loop, and only a command scans the commands' code: code added for commands costs an empty
+Enter nothing (the tests check this with build(filler=n)). The line loop's and the outer loop's
+cells are colour cells of row 23, columns 74 to 79 (0x07 at rest, as they show), next to row
+24's start where both loops end; Enter marks the line by making column 1's zero character 1
+(where its scan back stops on the way to the cursor), and the line loop runs the line when it
+finds it so. halt and reboot end both loops; their line is wiped after them.
+
+Around the cursor's character cell c:
 
     c-2   the character before the cursor (or the zero in column 1: the line is empty)
     c     the cursor '_'               c+1  its colour: the key is read here
@@ -81,26 +100,27 @@ c+5 marks "Backspace moved the cursor back", for the colour fix after the switch
 
 Backspace is all local: if c-2 holds a letter (not column 1's zero), c becomes 0x60 and c-2
 the cursor. Enter, like Esc, has to reach home, which is not at a fixed distance from the
-cursor: its case scans there, ends the key loop (`typing`), sets "entered" (Esc: clears
-"alive"), and scans back: left along the characters to column 1's zero, then right to the
-cursor. The line is then run at home, in the outer loop:
-the panel is wiped; the line is matched against the command words and answers; and a walking
-loop wipes row 24 from the cursor leftwards to column 1's zero.
+cursor: its case scans there, ends the key loop (`typing`; Esc also clears "alive"), and scans
+back: left along the characters to column 1's zero (which Enter makes 1: the line waits), then
+right to the cursor. The line is then run at row 24's start, in the line loop: the panel is
+wiped; the line is matched against the command words; and the next pass of the line loop
+starts with a walking loop that wipes row 24 from the cursor leftwards to column 1's zero.
 
 Matching is a tree of switches, one level per column, built from the table of words: a switch on
 column 2 (a fixed cell, with column 1's zero as its flag) on the first letters; inside each case,
 a switch on column 3 with column 2 (used up by its switch, so 0) as the flag, and so on. A word
-ends where its next column holds the cursor '_': that case runs the command. Every other value is
-a miss, and does nothing there. Column 1's colour cell (0x07 at rest, invisible) holds the
-reply's number: it is made 1 ("?") first, and a command's case changes it to its reply's number
-(0: no reply). Afterwards one drain moves the number to row 22 column 40 and one switch there
-writes the reply, so the trip between the rows is not in every reply's code (ISSUES 1.2.1.1.8). Columns where
+ends where its next column holds the cursor '_': that case sets the command's flags (the code
+runs later, in the outer loop). Every other value is a miss, and does nothing there. Column 1's
+colour cell (0x07 at rest, invisible) holds the reply's number: it is made 1 ("?") first, and a
+command's case changes it to its reply's number (0: no reply). For a command, one drain then
+moves the number to row 22 and one switch there writes the reply, so the trip between the rows
+is not in every reply's code (ISSUES 1.2.1.1.8); the line loop writes "?" itself. Columns where
 3 or more switches can run (3 to 6 now) are first shifted down by 0x5F, so that the cursor is 0
 and 'a' 2 and each switch counts from a small number, and shifted back afterwards (the cells
 after the cursor are the key station's 0x60s). Both shifts are one loop each, counted on column
 1's zero character: 19 passes of 5 for all four columns, fewer bytes than 95 '-' or '+' a column. A switch uses its cell up (leaves it 0): the shift
 back makes such a cell non-zero again, and on an unshifted column it is set to 1, or the wipe
-would stop early. Each byte of this code costs about 10 x86 on every Enter (scanned by the outer
+would stop early. Each byte of this code costs about 10 x86 on every Enter (scanned by the line
 loop's ']', and run or skipped), so it is kept short; a key byte does not scan it.
 
 c+7 is set to 1 ("a letter was typed") before the switch; every case that is not a letter, and
@@ -345,7 +365,7 @@ def match_plan(words):
     2 * OFFSET bytes (down before the switches, up after), each switch on an unshifted column
     about OFFSET (its first count down, from 0 to the smallest case). Column 2 has one switch
     (the first letter) and is never shifted. Each byte of command() costs about 10 x86 on every
-    Enter (scanned by the outer loop's ']', then run or skipped), so fewer bytes is cheaper too."""
+    Enter (scanned by the line loop's ']', then run or skipped), so fewer bytes is cheaper too."""
     offsets = {}
     for depth in range(1, max(len(w) for w in words) + 1):
         switches = {w[:depth] for w in words if len(w) >= depth}
@@ -404,7 +424,7 @@ def build(probe=None, filler=0):
     status = p.station(HOME + 2, 0x64, "status")    # keyboard status; also used for reboot
     wait = p.cell(HOME + 5, "wait")                 # unused since the exact wait (ISSUES 19.1)
     alive = p.cell(HOME + 6, "alive")               # the main loop runs while this is not 0
-    entered = p.cell(HOME + 7, "entered")           # Enter was pressed: run the line
+    entered = p.cell(HOME + 7, "entered")           # unused since milestone R1: Enter marks column 1
     debug = p.station(HOME + 8, 0xE9, "debug")
     serial = p.station(HOME + 12, 0x3F8, "com1")    # the first serial port (not set up: QEMU
                                                     # takes bytes without; real hardware may not)
@@ -579,19 +599,23 @@ def build(probe=None, filler=0):
         return case
 
     def at_home(cell):
-        """A case that leaves the key loop (Enter, Esc): scan home, end the inner loop and
-        change a home cell (`entered` +1, `alive` -1), scan back."""
+        """A case that leaves the key loop (Enter, Esc): scan home, end the key loop (Esc also
+        takes `alive` to 0), scan back; Enter makes column 1's zero character 1 on the way (the
+        line waits), where the scan back stops anyway, so the key loop is no longer for it."""
         def case():
             not_a_letter()
             to_home()
             p.add(typing, -1)
-            p.add(cell, 1 if cell != alive else -1)
+            if cell == alive:
+                p.add(alive, -1)                    # Esc
             # back: left along the characters to column 1's zero (every character from column 2
             # to 79 is a letter, the cursor or 0x60), then right along the colours to the cursor's.
             # Shorter code than the straight run of 159 '<' that to_cursor() uses, so cheaper on
             # every key byte that skips it, and dearer when it runs (only on Enter and Esc).
             p.goto(screen[24, 79])
             p.scan(-2, lands_at=screen[24, 1])
+            if cell != alive:
+                p.add(screen[24, 1], 1)             # Enter: the line waits to be run
             p.goto(colour[24, 1])
             p.scan(2, lands_at=cur + 1)             # the cursor's colour is 0 inside a case
             found_cursor()
@@ -642,7 +666,7 @@ def build(probe=None, filler=0):
         cases = {sc: typed(ch) for ch, sc in SCANCODES.items()}
         cases.update({sc: typed(ch) for sc, ch in KEYS_ALSO.items()})
         cases[ESC] = at_home(alive)
-        cases[ENTER] = at_home(entered)
+        cases[ENTER] = at_home(screen[24, 1])
         cases[BACKSPACE] = backspace
         cases[EXTENDED] = extended
         # 0x20 is added first so that 0xE0 is counted down as 0, the first case, rather than
@@ -676,18 +700,15 @@ def build(probe=None, filler=0):
 
     @p.routine
     def wipe_panel():
-        """Rows 20 to 22, and row 19 after the top mark: every character 0. The head finds the
-        panel by scans, which are fewer bytes than the straight run of about 800 '<' from home
-        (ISSUES 1.2.1.1.9): left along row 24's characters to column 1's zero (every character
-        from column 2 on is a letter, the cursor or 0x60), then a fixed step to row 22 column 79's
+        """Rows 20 to 22, and row 19 after the top mark: every character 0. It starts at row 24
+        column 1, where the line loop finds Enter's mark (until milestone R1 it came from home,
+        by a scan left along row 24's characters), with a fixed step to row 22 column 79's
         colour. A walk left along the panel's colour cells clears the characters and stops on the
         top mark. The way back is a scan right in strides of 5 columns, which tests only colour
         cells that are 0x07 (the panel's, and row 23's columns 3 to 43) until row 23 column 48's,
         which is 0 at rest (calc's countdown, black on black): fewer x86 than scanning the whole
         panel to find the top mark and walking back, and it ends 96 cells nearer the input row
         (ISSUES 1.2.1.1.11)."""
-        p.goto(screen[24, 79])
-        p.scan(-2, lands_at=screen[24, 1])
         p.goto(colour[PANEL + 2, 79])
         with p.walk(-2, lands_at=colour[TOP], writes=[(screen[TOP].addr + 2, screen[PANEL + 3, 0].addr)]) as at:
             p.clear(at - 1)
@@ -696,8 +717,8 @@ def build(probe=None, filler=0):
 
     @p.routine
     def reply(row, text):
-        """Text on a panel row just wiped, written as short code: this sits in the shell's outer
-        loop, so every byte of it is scanned on every Enter, and it runs only for its command. Spaces are left as
+        """Text on a panel row just wiped, written as short code: this sits in the commands' code,
+        so every byte of it is scanned on every command, and it runs only for its own. Spaces are left as
         the 0 the wipe left (it shows as a blank). Characters near one another are made by one
         loop that adds a base to all of them at once (the cell after the text counts), then a
         short run each; the rest by a plain run each."""
@@ -731,15 +752,11 @@ def build(probe=None, filler=0):
         p.set(screen[24, 2], CURSOR)
         p.set(colour[24, 2], 0x07)
 
-    def stop():
-        p.add(alive, -1)
-
     def reboot():
         """0xFE to the keyboard controller's port 0x64 resets the machine (measured in QEMU).
         In the simulator nothing resets, so the machine is halted as well."""
         p.set(status.data, 0xFE)
         p.out(status)
-        p.add(alive, -1)
 
     cmos = Station(colour[23, CMOS], 0x70, "cmos")
     count16 = screen[23, CMOS + 3]                  # each counter's colour cell and the next
@@ -846,10 +863,10 @@ def build(probe=None, filler=0):
         "help": (HELP, None),
         "ver": (TITLE, None),
         "clear": (None, None),                      # the panel is wiped already
-        "time": (None, clock),
-        "mem": (None, memory),
-        "halt": ("halted", stop),
-        "reboot": (None, reboot),
+        "time": (None, lambda: p.add(time_flag, 1)),
+        "mem": (None, lambda: p.add(mem_flag, 1)),
+        "halt": ("halted", lambda: p.add(end_flag, 1)),
+        "reboot": (None, lambda: p.add(end_flag, 2)),
         "echo ": (None, lambda: p.add(echo_flag, 1)),   # the text is copied after the reply
         "ls": (None, lambda: p.add(prompt, -2)),        # sector LISTING (disk())
         "cat ": (None, lambda: (p.add(prompt, -1), p.add(echo_flag, 1))),   # TABLE, and look the name up
@@ -876,6 +893,16 @@ def build(probe=None, filler=0):
     if (ord(">") - (256 - LISTING)) & 0xFF != ord(">") - 2 or (ord(">") - (256 - TABLE)) & 0xFF != ord(">") - 1:
         raise ValueError("ls and cat take 2 and 1 off the prompt: LISTING and TABLE must be 254 and 255")
     panel_code = screen[PANEL + 2, reply_col]       # the number, moved to the panel (0 after the wipe)
+    # The loops' cells and the commands' flags: colour cells of row 23 (0x07 at rest, as shown),
+    # next to row 24's start, where the tree runs and both outer loops end. Each is 0x07 again
+    # before a key is read (ISSUES 1.2.1.1.14, ROADMAP.md milestone R1).
+    light = colour[23, 79]                          # 1 while the tree runs; 0 once a command matched
+    time_flag, mem_flag = colour[23, 78], colour[23, 77]   # 8 for time, mem
+    end_flag = colour[23, 76]                       # 8 for halt, 9 for reboot
+    command_waits = colour[23, 75]                  # 8: the line loop ended for a command's code
+    again = colour[23, 74]                          # the line loop's and the outer loop's cell
+    waiting = screen[24, 1]                         # column 1's zero character: 1 after Enter
+    LIGHT = ("", "clear")                           # lines the line loop finishes itself (and "?")
 
     def node(prefix):
         """The switch on the column after `prefix` (column 2 + len(prefix)), with the column
@@ -889,8 +916,10 @@ def build(probe=None, filler=0):
         cases = {}
         for word, (text, action) in commands.items():
             if word.rstrip() == prefix:
-                def matched(text=text, action=action):
+                def matched(text=text, action=action, word=word):
                     p.add(code, (replies.index(text) + 1 if text else 0) - 1)
+                    if word not in LIGHT:
+                        p.add(light, -1)
                     if action:
                         action()
                 end = ord(" ") if word.endswith(" ") else CURSOR
@@ -904,8 +933,8 @@ def build(probe=None, filler=0):
             # that is not shifted, or before a space, that is a long run, which runs only on lines
             # that get this far and is scanned on every Enter: the column before (the flag, 0
             # here) counts a short loop for it instead, where that is fewer bytes (ISSUES 1.2.1.1.13).
-            # Not on the way to "reboot"'s end: that line ends the machine, so it never gets the
-            # outer loop's scan back over the bytes saved, and the loop would make it dearer.
+            # Not on the way to "reboot"'s end: that line ends the machine, so it never gets a
+            # loop's scan back over the bytes saved, and the loop would make it dearer.
             below = {w.rstrip() for w in commands if w.startswith(prefix)}
             low = min(cases) if below - {"reboot"} else 0
             delta = -low if low <= 128 else 256 - low
@@ -919,17 +948,51 @@ def build(probe=None, filler=0):
             p.add(cell, 1)                          # used up: non-zero again for wipe_line()
 
     @p.routine
-    def command():
-        """Matches the line against `commands`, a column at a time (match_plan()). On the way,
-        a column the switches use up is made non-zero again, or wipe_line() would stop early.
-        The matched case leaves its reply's number by the input row; it is moved to the panel
-        once, and one switch there writes the reply, so no case pays for the trip itself."""
+    def match():
+        """The tree (in the line loop). Leaves the reply's number in `code`, the commands' flags,
+        and `light`: 1 if no command matched, or the line is one the line loop finishes itself
+        (LIGHT); 0 for a command, whose code runs after the line loop."""
         p.assume(code, 0x07)
         p.add(code, 1 - 0x07)
+        p.assume(light, 0x07)
+        p.add(light, 1 - 0x07)
         shift(-1)
         node("")
         p.set(screen[24, 2], 1)
         shift(1)
+
+    @p.routine
+    def question():
+        """The line loop's only reply: "?" on row 22 column 0 if `code` is 1 (else it is 0). Runs
+        inside the `when` on `light`, which is cleared first: the way back lands on it."""
+        p.forget(code)
+        with p.when(code):
+            p.scan(-18, lands_at=colour[23, 0])     # row 23's colours, 9 columns a step, to the end mark
+            p.assume(screen[PANEL + 2, 0], 0)
+            p.assume(screen[PANEL + 2, 1], 0)
+            add_by_loop(screen[PANEL + 2, 1], screen[PANEL + 2, 0], ord("?"))
+            p.goto(colour[PANEL + 2, 1])
+            p.scan(2, lands_at=colour[23, 0])       # along row 22's colours (0x07) to the end mark
+            p.goto(colour[23, 1])
+            p.scan(52, lands_at=light)              # columns 27, 53, then `light` (0)
+        p.add(code, 0x07)
+
+    @p.routine
+    def run_command():
+        """What the matched command does: in the outer loop, after the line loop has ended for
+        it. Each command's code runs on its flag (or the prompt's sector, or the reply's number),
+        and the line loop goes on afterwards, unless the command was halt or reboot."""
+        for c in (time_flag, mem_flag, end_flag, calc_flag, code, echo_flag, prompt, screen[24, 2]):
+            p.forget(c)
+        p.assume(cmos.data, 0)
+        p.add(time_flag, -0x07)
+        with p.when(time_flag):
+            clock()
+        p.add(time_flag, 0x07)
+        p.add(mem_flag, -0x07)
+        with p.when(mem_flag):
+            memory()
+        p.add(mem_flag, 0x07)
         p.add(calc_flag, -0x07)
         with p.when(calc_flag):
             calc()
@@ -942,10 +1005,21 @@ def build(probe=None, filler=0):
         p.add(code, 0x07)
         p.assume(screen[PANEL + 2, reply_col - 1], 0)
         cases = {i: (lambda t=t: reply(2, t)) if i else nothing for i, t in enumerate([None] + replies)}
-        cases[FILE] = lambda: p.add(file_mark, 1)   # the sector is read after the switch: its
-        p.switch(panel_code, screen[PANEL + 2, reply_col - 1], cases)   # two cells are on row 22
+        cases[FILE] = lambda: p.add(file_mark, 1)
+        p.switch(panel_code, screen[PANEL + 2, reply_col - 1], cases)
         show_file()
         echo()
+        p.assume(screen[24, 1], 0)
+        p.add(again, 1)                             # the line loop again ...
+        p.add(end_flag, -0x07)
+        with p.when(end_flag):                      # ... unless halt or reboot: both loops end
+            p.add(again, -1)
+            p.add(end_flag, -1)
+            with p.when(end_flag):                  # reboot
+                to_pad()
+                reboot()
+                from_pad()
+        p.add(end_flag, 0x07)
 
     # calc's machine: the word's cells, right beside the window (column 7, the argument's first
     # character), all non-zero again when it is done, as wipe_line() needs
@@ -1286,28 +1360,84 @@ def build(probe=None, filler=0):
             for col in cols:
                 p.add(screen[24, col], sign * step)
 
+    def to_pad():
+        """From row 24's left end to home's pad, by a scan right along row 24's characters: every
+        one from column 2 on is a letter, the cursor or 0x60 (not 0) whenever no switch of the
+        tree is using a column."""
+        p.goto(screen[24, 2])
+        p.scan(26, lands_at=pad)
+
+    def from_pad():
+        """Back: a scan left along the characters to column 1's zero."""
+        p.goto(screen[24, 79])
+        p.scan(-26, lands_at=screen[24, 1])
+
     @p.routine
     def run_line():
+        """On Enter, in the line loop: wipe the panel, match the line. A line that needs no
+        command's code (empty, clear, or no command: "?") is finished here, and the line loop
+        goes on; for any other the line loop ends and the commands' code runs."""
+        p.clear(waiting)
+        p.assume(command_waits, 0x07)
+        p.add(command_waits, 1)
         wipe_panel()
-        command()
-        wipe_line()
-        p.assume(screen[24, 1], 0)                  # column 1, the stop mark
+        match()
+        p.forget(light)
+        with p.when(light):
+            p.clear(light)
+            question()
+            p.add(again, 1)
+            p.add(command_waits, -1)
+        p.add(light, 0x07)
 
     @p.routine
     def main_loop():
-        """Two loops: the inner one handles key bytes until Enter or Esc ends it; the outer one
-        runs the line after Enter. So a key byte's `]` scans back over the key code only, and
-        the command code (most of the program) is scanned only once per Enter."""
+        """Three loops, nested by how often their code runs (ROADMAP.md milestone R1):
+
+            [again                    the outer loop
+                [again                the line loop: wipe the line; keys; run the line
+                    [typing ...]      the key loop
+                ]
+                the commands' code    only after a command matched
+            ]
+
+        `again` (row 23 column 74's colour) is 0x07 while keys are read. At the line loop's
+        end it is 0, or 1 when the line loop finished the line itself; the commands' code makes
+        it 1 again, unless the command was halt or reboot. Esc leaves it 0 (and `alive` 0)."""
         p.set(alive, 1)
-        with p.loop(alive):
-            p.set(typing, 1)
-            with p.loop(typing):
-                wait_key()
-                to_cursor()
-                key()
-                to_home()
-            with p.when(entered):
-                run_line()
+        p.assume(again, 0x07)
+        p.set(again, 1)
+        p.forget(again)
+        with p.loop(again):
+            p.forget(again)
+            with p.loop(again):
+                p.add(again, 0x07 - 1)
+                wipe_line()                         # the line before (at boot: the empty line)
+                p.assume(screen[24, 1], 0)
+                p.forget(typing)
+                p.add(typing, 1)
+                p.forget(waiting)
+                with p.loop(typing):
+                    wait_key()
+                    to_cursor()
+                    key()
+                    to_home()
+                with p.when(waiting):               # Enter (not Esc)
+                    run_line()
+                p.add(again, -0x07)
+            p.forget(command_waits)
+            p.add(command_waits, -0x07)
+            with p.when(command_waits):
+                run_command()
+            p.add(command_waits, 0x07)
+        p.add(again, 0x07)
+        # Esc took `alive` to 0; halt and reboot left it at 1, and their line is still to wipe
+        p.forget(alive)
+        with p.when(alive):
+            from_pad()
+            wipe_line()
+            p.assume(screen[24, 1], 0)
+            to_pad()
 
     to_screen()
     p.goto(pad)

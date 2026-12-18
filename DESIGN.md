@@ -74,8 +74,8 @@ So `os/hi.py` walks: one step right onto odd addresses, then in strides of 512 u
 | row 0 | title |
 | rows 1–19 | free; row 19 column 63's colour cell is 0: the top mark, where scans left along the panel's colour cells stop |
 | rows 20–22 | reply panel |
-| row 23 | column 0's colour cell is 0: the end mark for wiping the panel. Column 1's character is 1 while a disk sector waits to be shown. Columns 45–47: `calc`'s answer; columns 48–53 its working cells (the colour cells of 48–50 are 0, black on black; column 48's is also where `wipe_panel` lands on its way back from the top mark). Columns 54–57: the memory size (`mem`). Columns 59–66: the clock chip's station and counters, black on black. Columns 72–79: the clock (`time`) |
-| row 24 | input: `>` in column 0, a zero character in column 1 (the stop mark; its colour cell, `0x07` at rest, holds the reply's number while a line runs), text from column 2 (column 2's colour cell, `0x07` at rest, is 8 while an `echo` waits for the reply to be written) |
+| row 23 | column 0's colour cell is 0: the end mark for wiping the panel. Column 1's character is 1 while a disk sector waits to be shown. Columns 45–47: `calc`'s answer; columns 48–53 its working cells (the colour cells of 48–50 are 0, black on black; column 48's is also where `wipe_panel` lands on its way back from the top mark). Columns 54–57: the memory size (`mem`). Columns 59–66: the clock chip's station and counters, black on black. Columns 72–79: the clock (`time`); the colour cells of 74–79 (`0x07` at rest, as they show) are the loops' cells and the commands' flags while a line runs (milestone R1, below) |
+| row 24 | input: `>` in column 0, a zero character in column 1 (the stop mark; 1 from Enter until the line loop finds it; its colour cell, `0x07` at rest, holds the reply's number while a line runs), text from column 2 (column 2's colour cell, `0x07` at rest, is 8 while an `echo` waits for the reply to be written) |
 | `0xB8FA0` on | home |
 
 Every cell of row 24 after the cursor holds character `0x60` and colour 0 (black on black, so nothing shows). So the cursor's colour cell and the two cells after it are always a station for port `0x60`, the keyboard: `,` reads a key straight into the picture. The cursor is not a number: it is the first colour cell on row 24 that is 0, found by a scan.
@@ -88,10 +88,10 @@ The keyboard is polled, not interrupt-driven. At boot, before the first poll, th
 | `+1` | always 0: the end mark of the clearing walk at boot |
 | `+2, +3, +4` | keyboard status station (`0x64`); also used for reboot |
 | `+5` | unused (the wait flag until the exact wait, ISSUES 19.1) |
-| `+6` | alive: the shell's outer loop runs while it is not 0 |
-| `+7` | Enter was pressed |
+| `+6` | alive: 1 while the shell runs; Esc takes it to 0 (until milestone R1 the outer loop's cell) |
+| `+7` | unused since milestone R1 (was "Enter was pressed"; Enter now marks row 24 column 1) |
 | `+8, +9, +10` | debug-port station (`0xE9`) |
-| `+11` | typing: the shell's inner (key) loop runs while it is not 0; the key probe's countdown in its own build |
+| `+11` | typing: the key loop runs while it is not 0; the key probe's countdown in its own build |
 | `+12, +13, +14` | first serial port's station (`0x3F8`) |
 
 Around the cursor's character cell `c` on row 24: `c+1` (its colour) is where the key is read; `c+2`, `c+3` are the station's port (`0x60`, 0), and `c+3` is also the scancode switch's flag; `c+5` marks "Backspace moved the cursor back"; `c+6` is `0x60`, or home's pad when the line is full; `c+7` marks "a letter was typed" (set before the switch, taken off by every case that is not a letter). The comments at the top of `os/cranium.py` explain how each key is handled there.
@@ -99,6 +99,20 @@ Around the cursor's character cell `c` on row 24: `c+1` (its colour) is where th
 Row 24's first cells also carry what a line asks for, set by the command tree's cases (milestones 9 and 10): column 0's character (`>`) has 2 taken off for `ls` and 1 for `cat`, so that with `>` taken off it is the disk sector to read first (254, the listing; 255, the table); column 0's colour is 8 for `calc`; column 2's colour is 8 for `echo` and for `cat` (for `cat` it is the "look the name up" flag, and the disk code sets it back to 7). Row 23 column 1's character is 1 while a sector waits on the disk to be read into the panel.
 
 `calc` (milestone 11) pulls its expression through one cell, the window (row 24 column 7, the argument's first character): each step runs one switch on the window, then a walk along the colour cells moves every character from column 8 to the cursor one column left. Its numbers (the sum, the product, the number being typed, flags) live in the word's own cells, columns 1 to 7, right beside the window, and are set back to non-zero when it is done. The answer (0 to 255) is drained to row 23 and counted down into three digit cells, as the clock's digits are. Every operator needs a number after it (`2*-3` and `1+` answer `?`); only the first number may be left out, and is then 0 (`-3` is 253). Column 2's colour (`r`, a spare of the product) carries "the last character was an operator" from one step to the next, and the prompt's colour cell (1 while `calc` runs) is cleared when an operator lacks its number (ISSUES 27).
+
+### Three loops (milestone R1)
+
+The interpreter has no jump: the instruction pointer gets past code only by running it or by a bracket scan, 5 x86 per byte either way, and a `]` that loops scans its whole body back. Code after a loop's `]` costs nothing while that loop goes round. So the shell's main loop is three loops, nested by how often their code runs (`main_loop()`; `ROADMAP.md`, "Room to grow"):
+
+| Loop | Its cell | What is in it | What runs it |
+|---|---|---|---|
+| the key loop | home `+11` (`typing`) | the key code | every key byte |
+| the line loop | row 23 column 74's colour (`again`) | the key loop; the line's wipe; on Enter the panel's wipe, the tree and the `?` reply | every line; it goes round again by itself after an empty line, `clear` or no command |
+| the outer loop | the same cell | the line loop; then the commands' code (`run_command()`) | a line that matched a command; then the line loop again |
+
+A key byte scans only the key loop, an empty line or an unknown word only the line loop, and only a command scans the commands' code: code added for commands costs a key and an empty line nothing (measured with `build(filler=n)`, which the tests use). The tree stays in the line loop: each word adds about 125 bytes there (ISSUES 1.2.1.1.15).
+
+Both outer loops end at row 24's start, where the tree runs. Enter's case makes column 1's zero character 1 on its way back to the cursor (where its scan stops anyway, so the key loop is the same size and cost as before); the line loop then walks there from home, and runs the line if it finds the mark (Esc leaves it 0). The tree's cases only set flags: `light` (row 23 column 79's colour) is 1 while it runs and 0 once a command matched; `time` and `mem` (columns 78, 77), halt and reboot (column 76: 8 and 9) and `command_waits` (column 75) are 8 when their code is to run. They are all `0x07` again before a key is read. Each pass of the line loop starts by wiping the line before (at boot: the empty line), then walks home for the keys. halt and reboot end both loops (reboot's `0xFE` to port `0x64` is written in the commands' code); after the loops, `alive` still 1 means halt or reboot, and their line is wiped there, in code no Enter scans.
 
 ### Files
 
@@ -114,7 +128,7 @@ The disk after the program holds read-only files, which the build appends (`DISK
 
 A read is the command (`0x1F2` = 1, `0x1F4`, `0x1F5` = 0, `0x1F6` = `0xE0`, `0x1F3` = the sector, `0x1F7` = `0x20`), a wait until the status port `0x1F7` reads exactly `0x58` (data waiting; measured in QEMU), then 256 `,` on port `0x1F0`; a sector is always read to its end, since a new command is ignored until it is (ISSUES 1.1.2.2). The bytes are read straight into the cells that use them: `cat` reads the table at row 24, comparing each entry's name with the typed name in place, and then the file's sector straight into the screen, from row 19 column 64 (after the top mark) to the end of row 22: 16 zero bytes, then the three lines. The station for port `0x1F0` is made in each pass of that walk and taken down again (the colour cell becomes `0xF0`, the next character 1), since a standing one would show.
 
-On Enter the line is matched against a table of command words (`commands` in `os/cranium.py`), whole words only: a switch per column, nested like a tree, with the column before as each switch's flag. Columns where several switches can run are shifted down by `0x5F` first (the cursor becomes 0, `a` 2), so the switches count from small numbers, and back afterwards. Adding a command is one entry in that table. The matched case leaves its reply's number in column 1's colour cell; one drain moves it to the panel and one switch there writes the reply.
+On Enter the line is matched against a table of command words (`commands` in `os/cranium.py`), whole words only: a switch per column, nested like a tree, with the column before as each switch's flag. Columns where several switches can run are shifted down by `0x5F` first (the cursor becomes 0, `a` 2), so the switches count from small numbers, and back afterwards. Adding a command is one entry in that table. The matched case leaves its reply's number in column 1's colour cell and sets its command's flags; the tree runs in the line loop, the commands' code after it (milestone R1, "Three loops" above). For a command, one drain moves the reply's number to the panel and one switch there writes the reply; the line loop writes `?` itself.
 
 ### Tools
 
@@ -135,8 +149,8 @@ Each number was read from the code or the tests on 19 Dec (the file is named), n
 
 | Limit | Number | Where from | To lift |
 |---|---|---|---|
-| Code outside the boot code | under 16,384 bytes; 15,627 used, 757 free | test (`tests/test_cranium.py`, five `16_384` assertions; `BOOT_BYTES` in `os/cranium.py` says what boot code is) | Cheap: it is a budget, not hardware. `ROADMAP.md`, "Room to grow", replaces it |
-| The whole program | at most 65,535 bytes (64 KiB less the one `0x00` that must follow it); 28,654 used, of which 13,027 run once at boot | boot sector (one BIOS read of 128 sectors to `0x7E00`); `PROGRAM_MAX` in `tools/build.py`; `PROG_MAX` in `tools/sim/sim.c` | Dear: the instruction pointer is `DS:SI` with `DS` fixed, so it cannot leave these 64 KiB, and the head starts right after them. Needs a new boot sector (`OPEN-QUESTIONS.md` 64) |
+| The loops' bytes | the key loop under 2,700 (2,316 used); the line loop under 8,192 (5,674); the outer loop, the commands' code with the line loop, under 32,768 (15,829); the whole program at most 61,439 (29,429). The 16 KB test is gone (milestone R1) | test (`Room` in `tests/test_cranium.py`; `LOOP_SPANS` in `os/cranium.py` measures them) | Cheap: budgets, not hardware. A third loop (`ROADMAP.md` milestone R2) when the commands' code nears its limit |
+| The whole program | at most 65,535 bytes (64 KiB less the one `0x00` that must follow it); 29,429 used (28,654 before milestone R1), of which 13,027 run once at boot | boot sector (one BIOS read of 128 sectors to `0x7E00`); `PROGRAM_MAX` in `tools/build.py`; `PROG_MAX` in `tools/sim/sim.c` | Dear: the instruction pointer is `DS:SI` with `DS` fixed, so it cannot leave these 64 KiB, and the head starts right after them. Needs a new boot sector (`OPEN-QUESTIONS.md` 64) |
 | No `0x00` in the program | a `0x00` under the instruction pointer halts; a bracket scan that meets one halts too | boot sector | Not wanted: it is how the machine stops |
 | The interpreter | 512 bytes, 280 free | hardware (a boot sector) | Dear: a second stage is ruled out in "Decided" |
 | Cost of a loop or a skipped block | 5 x86 per byte, each time (brackets are matched by scanning) | boot sector (ISSUES 1.2.1) | Dear (a new bracket scheme). The layout works round it |
@@ -174,7 +188,7 @@ Each number was read from the code or the tests on 19 Dec (the file is named), n
 
 | Limit | Number | Where from | To lift |
 |---|---|---|---|
-| Command words | 11, in one table; a line is a command only as its whole word; each word adds about 125 bytes to the tree that every Enter scans (measured) | design | Cheap per word; the tree's size is the cost (ISSUES 1.2.1.1.15) |
+| Command words | 11, in one table; a line is a command only as its whole word; each word adds about 125 bytes to the tree, which is in the line loop that every Enter scans (measured) | design | Cheap per word; the tree's size is the cost (ISSUES 1.2.1.1.15) |
 | Arguments | one, after exactly one space, starting at a fixed column (7 for `echo` and `calc`, 6 for `cat`) | design | Medium |
 | `echo` | about 7,400 x86 per unit of every character (a full line: about 62 million) | design (ISSUES 3.1.1) | Medium |
 | `calc` | numbers 0 to 255, wrapping; `+ - *` (and `x`), `*` first; no division, parentheses or spaces; an operator needs a number after it | design (8-bit cells) | Medium to dear: wider numbers are arithmetic over several cells |
@@ -196,21 +210,27 @@ Each number was read from the code or the tests on 19 Dec (the file is named), n
 
 ### Budgets the tests enforce
 
-All in `tests/test_cranium.py`, in the simulator, as x86 instructions (the difference between two runs unless it says "boot").
+All in `tests/test_cranium.py`, in the simulator, as x86 instructions (the difference between two runs unless it says "boot"), or bytes. "Now" is after milestone R1 (19 Dec; before it in brackets where it changed).
 
 | What | Limit | Now (19 Dec) |
 |---|---|---|
-| Code outside the boot code | 16,384 bytes | 15,627 |
-| Boot, then Esc | 8,500,000 | 8,172,260 |
-| A letter, press and release | 90,000 (300,000 in the older tests) | 67,029 |
+| The whole program, bytes | at most 61,439 (`PROGRAM_MAX` less 4,096) | 29,429 (28,654) |
+| The key loop, bytes | under 2,700 | 2,316 |
+| The line loop, bytes | under 8,192 | 5,674 |
+| The outer loop (the commands' code and the line loop), bytes | under 32,768 | 15,829 (15,624: the outer loop then held everything) |
+| With 4,096 bytes of filler among the commands: a letter, and Enter on an empty line | exactly as without | equal |
+| Boot, then Esc | 8,500,000 | 8,181,955 (8,172,260) |
+| A letter, press and release | 75,000 (90,000 before R1; 300,000 in the older tests) | 67,029 |
 | Backspace | 300,000 | 69,472 |
-| Enter on an empty line | 300,000 | 266,507 |
+| Enter on an empty line | 200,000 (300,000 before R1) | 160,815 (266,507) |
+| Enter on a word that is no command (`zz`) | 220,000 | 182,594 (280,627) |
+| Enter with `ver`, the cheapest command | 520,000 | 319,252 (320,056) |
 | Enter on a line of 1 or of 20 letters | 1,000,000 | |
-| Enter with `help` | 600,000 | 479,926 |
-| Enter with `time` | 1,000,000 | 705,506 |
+| Enter with `help` | 600,000 | 479,122 (479,926) |
+| Enter with `time` | 1,000,000 | 704,725 (705,506) |
 | Enter with `mem`, `FFFF` | 2,500,000 | |
-| Enter with `ls`; with `cat readme` | 700,000; 2,500,000 | 547,380; 1,883,628 |
-| Enter with `calc 2+3*4`; `calc 200-45*3` | 700,000; 4,000,000 | 522,845 |
+| Enter with `ls`; with `cat readme` | 700,000; 2,500,000 | 546,570; 1,882,818 (547,380; 1,883,628) |
+| Enter with `calc 2+3*4`; `calc 200-45*3` | 700,000; 4,000,000 | 522,037 (522,845) |
 | `echo`, per unit of a character | between 7,000 and 7,800 | |
 | A poll that finds the drive busy | exactly 1,460 | |
 | The key probe: boot; one key byte | 10,500,000; 5,000 | |
