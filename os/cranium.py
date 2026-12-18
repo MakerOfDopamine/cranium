@@ -360,9 +360,42 @@ def BOOT_BYTES(p):
     return sum(size for name, size, _ in p.routines() if name in once)
 
 
-def build(probe=None):
+def LOOP_SPANS(p):
+    """The loops of main_loop() that hold one another, outermost first: [(offset of its '[',
+    offset of the matching ']', bytes from one to the other, both included)]. A loop's `]`
+    scans back over all of it on every pass, so these are the sizes that cost: the key loop's
+    is paid twice per key byte, each other loop's once per pass (ROADMAP.md, "Room to grow").
+    BOOT_BYTES adds up routines, which cannot say how long a loop is."""
+    code = p.code()
+    names = [n for n, _, _ in p.routines()]
+    rid = names.index("main_loop")
+    owner = [0] * len(code)
+    for start, end, r in p.listing()["spans"]:
+        owner[start:end] = [r] * (end - start)
+    match, stack = {}, []
+    for i, b in enumerate(code):
+        if b == ord("["):
+            stack.append(i)
+        elif b == ord("]"):
+            match[stack.pop()] = i
+    first = owner.index(rid)
+    spans, i = [], code.index(b"[", first)
+    while True:
+        spans.append((i, match[i], match[i] - i + 1))
+        j = i + 1
+        while j < match[i] and not (code[j] == ord("[") and owner[j] == rid):
+            j = match[j] + 1 if code[j] == ord("[") else j + 1
+        if j >= match[i]:
+            return spans
+        i = j
+
+
+def build(probe=None, filler=0):
     """probe: build milestone 3's key probe, which shows this many key bytes in the cursor's
-    colour and halts. 0: halt once the screen is laid out."""
+    colour and halts. 0: halt once the screen is laid out.
+    filler: this many bytes of code that never runs ('+-' pairs in a `when` on a cell that is
+    0 there), placed among the commands' code: for the tests that check what a command's code
+    costs a key or an Enter (ROADMAP.md, "Room to grow")."""
     p = Program()
     screen = p.frame("screen", SCREEN, lambda row, col: 2 * (80 * row + col))
     colour = p.frame("colour", SCREEN + 1, lambda row, col: 2 * (80 * row + col))
@@ -797,6 +830,13 @@ def build(probe=None):
     def nothing():
         pass
 
+    def filler_code():
+        """build(filler=n): n bytes that never run, in a `when` on column 1's zero character."""
+        if filler:
+            p.forget(screen[24, 1])
+            with p.when(screen[24, 1]):
+                p.raw("+-" * (filler // 2) + "+" * (filler % 2))
+
     # The commands: a line runs one only if it is exactly its word (no trailing space). Adding a
     # command is one entry here: (its reply on the panel or None, what else it does or None),
     # and its word in HELP, which the build checks.
@@ -895,6 +935,7 @@ def build(probe=None):
             calc()
         p.add(calc_flag, 0x07)
         disk()
+        filler_code()
         p.assume(panel_code, 0)
         p.forget(code)
         p.drain(code, panel_code)
