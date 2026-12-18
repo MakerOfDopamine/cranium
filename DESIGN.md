@@ -165,7 +165,7 @@ Each number was read from the code or the tests on 19 Dec (the file is named), n
 | Screen | 80 × 25 text, colour `0x07` | hardware (the mode the BIOS leaves) | Dear |
 | Fixed rows, no scrolling | title row 0; panel rows 20–22; row 23 for the clock, `mem`, `calc`; input row 24; rows 1–19 unused (but for the top mark on row 19) | design (moving text costs value × distance) | Medium: page mode, or hardware scrolling (`ROADMAP.md` milestone 13) |
 | A reply | one panel row (row 22); `help`'s line may be 74 characters and is 52 (`reply_col` must stay under 80) | design | Cheap: `help` from the disk (`OPEN-QUESTIONS.md` 40) or a second row |
-| Reply numbers | each reply's number is carried to the panel one unit at a time, about 7,000 x86 per unit; 4 replies now | design (ISSUES 3.1.3) | Cheap while there are few |
+| Reply numbers | each reply's number is carried to the panel one unit at a time, about 4,650 x86 per unit (worked out: 56 + 22 per cell over 209 cells); 4 replies now | design (ISSUES 3.1.3) | Cheap while there are few |
 | Input line | 75 characters (`LINE_MAX`, columns 2 to 76); more are refused without a sign | design (flags reach three cells past the cursor) | Medium |
 | Keys | 26 letters, 10 digits, space, `+ - *` (keypad; main `-`; `=` types `+`): 40 characters. Backspace, Enter, Esc. No Shift, capitals, punctuation, arrows, or key repeat handling of its own | design (each key is a case in the key loop: about 40 bytes, about 400 x86 on every key byte) | Medium: Shift needs a state cell and a second set of cases |
 | Keyboard | PS/2 controller at ports `0x60`/`0x64`, scancode set 1, status exactly `0x1D` | hardware; measured in QEMU only (ISSUES 19) | Unknown without a real machine |
@@ -174,7 +174,7 @@ Each number was read from the code or the tests on 19 Dec (the file is named), n
 
 | Limit | Number | Where from | To lift |
 |---|---|---|---|
-| Command words | 11, in one table; a line is a command only as its whole word; each word adds about 180 bytes to the tree that every Enter scans | design | Cheap per word; the tree's size is the cost (ISSUES 1.2.1.1.15) |
+| Command words | 11, in one table; a line is a command only as its whole word; each word adds about 125 bytes to the tree that every Enter scans (measured) | design | Cheap per word; the tree's size is the cost (ISSUES 1.2.1.1.15) |
 | Arguments | one, after exactly one space, starting at a fixed column (7 for `echo` and `calc`, 6 for `cat`) | design | Medium |
 | `echo` | about 7,400 x86 per unit of every character (a full line: about 62 million) | design (ISSUES 3.1.1) | Medium |
 | `calc` | numbers 0 to 255, wrapping; `+ - *` (and `x`), `*` first; no division, parentheses or spaces; an operator needs a number after it | design (8-bit cells) | Medium to dear: wider numbers are arithmetic over several cells |

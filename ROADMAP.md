@@ -30,7 +30,7 @@ Numbers marked **measured** were measured tonight, in the simulator or in QEMU, 
 | 9 | Arguments | `echo hello` shows `hello` on the panel | built (18 Dec) |
 | 10 | Files | `ls` lists the files on the disk; `cat readme` shows one | built (18 Dec) |
 | 11 | `calc` | `calc 2+3*4` shows `14` | built (18 Dec) |
-| R1 | Room to grow: rings | nothing new; Enter on an empty line gets cheaper, and command code stops costing every Enter | planned (19 Dec), needs your yes (`OPEN-QUESTIONS.md` 61) |
+| R1 | Room to grow: rings | nothing new; Enter on an empty line gets cheaper, and command code stops costing every Enter | planned (19 Dec). Default: build it; say if not (`OPEN-QUESTIONS.md` 61) |
 | R2 | A third ring | nothing new; big, rare commands stop costing the others | planned, built only when needed |
 | R3 | Boot bytes back | nothing new; about 6,000 more bytes for commands (estimate) | planned, built only when needed |
 | 12 | Beep (was 9) | the PC speaker sounds | later |
@@ -575,7 +575,7 @@ Where the bytes are (measured, `tools/build.py os/cranium.py -o cranium --report
 | Part | Bytes |
 |---|---|
 | Boot code, run once (`title` 4,949, `to_screen` 4,430, `layout` 1,793, `say` 959, the rest 896) | 13,027 |
-| The key loop: every key byte scans it (`key` 1,822, `advance` 224, `to_cursor` 181, `wait_key` 71, `to_home` 21) | 2,316 |
+| The key loop: every key byte scans it (`key` 1,822, `advance` 224, `wait_key` 71, `to_home` 21, its `to_cursor` and the loop's own bytes 178) | 2,316 |
 | What every Enter needs: `wipe_panel` 205, the tree and its shifts about 2,900, `wipe_line` and its `to_cursor` about 300 | about 3,400 |
 | What only some lines need: reply texts 1,658, `clock` 1,603, `memory` 1,083, `calc` with `pull` and `show_answer` 1,793, `disk` and `lookup` 1,558, `echo` 903, `show_file` 122, the reply switch and the trips between rows, about 1,200 | about 9,900 |
 | **Outside the boot code** | **15,627** |
@@ -655,7 +655,7 @@ The prototype (measured; it does the same job as today's program on all 69 scrip
 | Boot, then Esc | 8,172,260 | 8,179,815 | +7,555 |
 | Program, bytes (outside the boot code) | 28,654 (15,627) | 30,088 (17,056) | +1,434 (+1,429) |
 
-Summed over the 69 scripts: 0.12% fewer x86, cheaper on 22, dearer on 47 (by 7,555 on the 17 that only type, by about 15,100 per command run on the rest). That is "Mixed", with dearer cases that happen in use, so it is your decision (`OPEN-QUESTIONS.md` 61). The commands are dearer because the prototype is 1,429 bytes longer (a second copy of the line's wipe, the `?` reply's own trip to the panel, the trips home to set the loops' cells), and every command pays 10 x86 for each of them.
+Summed over the 69 scripts: 0.12% fewer x86, cheaper on 22, dearer on 47 (by 7,555 on the 17 that only type, by about 15,100 per command run on the rest). That is "Mixed", with dearer cases that happen in use, so it is your decision (`OPEN-QUESTIONS.md` 61; the default there is to build it, since you asked for the room). The commands are dearer because the prototype is 1,429 bytes longer (a second copy of the line's wipe, the `?` reply's own trip to the panel, the trips home to set the loops' cells), and every command pays 10 x86 for each of them.
 
 And how the prototype grows (measured, filler among the commands in ring 2, and in a ring 3 in a second copy that has one command there):
 
@@ -676,8 +676,8 @@ So with rings: an empty line or an unknown word costs the same however much comm
 What rings do not fix:
 
 - A command still pays for its neighbours in the same ring. Within a ring there is no cheaper order: every body not run is scanned once forwards and once backwards.
-- The tree stays in ring 1 and grows by about 180 bytes a word (ISSUES 1.2.1.1.15): about 1,800 x86 on every Enter per command added.
-- `help`'s line holds about four more words (ISSUES 29), and a reply's number costs about 7,000 x86 per unit (ISSUES 3.1.3). Both are met before any limit on bytes.
+- The tree stays in ring 1 and grows by about 125 bytes a word (measured, ISSUES 1.2.1.1.15): about 1,250 x86 on every Enter per command added.
+- `help`'s line holds about four more words (ISSUES 29), and a reply's number costs about 4,650 x86 per unit (worked out, ISSUES 3.1.3). Both are met before any limit on bytes.
 
 ### Milestone R1: rings
 
@@ -696,7 +696,7 @@ What rings do not fix:
 | Test | Today | Prototype | Limit |
 |---|---|---|---|
 | The whole program, bytes | 28,654 | 30,088 | at most 61,439: `build.PROGRAM_MAX` (65,535) less 4,096 |
-| The key loop's span, bytes | 2,316 | 2,316 | under 2,720 |
+| The key loop's span, bytes | 2,316 | 2,316 | under 2,700 |
 | A letter, press and release | 67,029 | 67,029 | under 75,000 (90,000 today) |
 | The line loop's span, bytes | | 6,562 | under 8,192 |
 | Enter on an empty line | 266,507 | 173,508 | under 200,000 (300,000 today) |
@@ -714,7 +714,7 @@ Why these: the key loop's bytes and a letter's x86 are the same limit seen twice
 - The kit tracks what cells hold across loops, and the commands now start in another loop than the tree that set their flags. The prototype needed a `forget` for each flag and one `assume` at the start of the commands' code; the simulator's checks passed on every script. A wrong `assume` shows there as a failed check, not as a silent error.
 - Code relative to the cursor is unchecked (ISSUES 3.3.3). The whole-screen tests and the 600 random sequences of the model test are the guard; they must pass unchanged.
 - The prototype uses three colour cells of row 23 (columns 77 to 79, under the clock's last digits) as flags while a line runs. They are `0x07` again before a key is read; if one is left wrong the clock's digit changes colour.
-- The whole test suite was not run on the prototype (the tests load `os/cranium.py`). The 69 scripts cover every command but not every edge the suite has.
+- The suite's simulator tests were run on the prototype in a scratch copy of the tree (`tests.test_cranium` with the prototype as `os/cranium.py`, QEMU switched off): 89 tests, 14 skipped (the QEMU ones), and the only failures were the five `16_384` assertions (17,056 bytes), as meant. The 600 random sequences of the model test passed. No QEMU run of the prototype was made.
 - QEMU: the change is in loops and flags, nothing a device sees differently; the suite's QEMU tests are the check. No new hardware fact is needed.
 
 **Estimate:** one night for a builder: the prototype exists, most of the time goes into the comparison and the byte trimming (estimate). About 1,000 to 1,400 bytes more than today (estimate; the prototype is 1,429).
@@ -1085,7 +1085,7 @@ Sizes are estimates, not measurements. **S**: under about 500 bytes, part of a n
 
 | Idea | What you get | Size, and what drives it | Needs |
 |---|---|---|---|
-| ★ Rings (milestone R1) | room for commands well past 16 KB; an empty Enter a third cheaper | M: about 1,400 bytes; every command about 15,000 x86 dearer | your yes (`OPEN-QUESTIONS.md` 61). **Why first: everything below adds command code, and 757 bytes are free** |
+| ★ Rings (milestone R1) | room for commands well past 16 KB; an empty Enter a third cheaper | M: about 1,400 bytes; every command about 15,000 x86 dearer | nothing; the default is to build it unless you say no (`OPEN-QUESTIONS.md` 61). **Why first: everything below adds command code, and 757 bytes are free** |
 | A third ring; boot bytes back (R2, R3) | the rest of the 64 KiB | S each, when needed | R1 |
 | The key wait at the cursor (ISSUES 1.2.1.1.6) | a letter about 10,000 x86 cheaper of 67,000 | M: the kit must express a loop that ends on a cell found at run time | the kit's moving loops (ISSUES 3.3) |
 | Key releases dropped early (ISSUES 1.2.1.1.7) | each release about 3,700 x86 cheaper | S in bytes; the simulator cannot model reading a port twice | a simulator change |
