@@ -1027,11 +1027,11 @@ class Room(ScreenCase):
 
     def test_sizes(self):
         outer, line, keys = (size for _, _, size in cranium.LOOP_SPANS(PROG))
-        # the whole program: 29,429 bytes; what the boot sector loads less 4 KiB of headroom
+        # the whole program: 29,318 bytes; what the boot sector loads less 4 KiB of headroom
         self.assertLessEqual(len(PROG.code()), build.PROGRAM_MAX - 4096, "the whole program")
         self.assertLess(keys, 2_700, "the key loop's bytes")             # 2,316
-        self.assertLess(line, 8_192, "the line loop's bytes")            # 5,674
-        self.assertLess(outer, 32_768, "the outer loop's bytes (the commands' code and the line loop)")   # 15,829
+        self.assertLess(line, 8_192, "the line loop's bytes")            # 5,657
+        self.assertLess(outer, 32_768, "the outer loop's bytes (the commands' code and the line loop)")   # 15,812
 
     def test_costs(self):
         esc = typing("\x1b", mem=None)
@@ -1039,9 +1039,9 @@ class Room(ScreenCase):
         zz, zz_n = typing("zz\x1b", mem=None), typing("zz\n\x1b", mem=None)
         ver, ver_n = typing("ver\x1b", mem=None), typing("ver\n\x1b", mem=None)
         self.assertLess(a["x86"] - esc["x86"], 75_000, "a letter: press and release")          # 67,029
-        self.assertLess(enter["x86"] - esc["x86"], 200_000, "Enter on an empty line")         # 160,815
-        self.assertLess(zz_n["x86"] - zz["x86"], 220_000, "Enter on a word that is no command")   # 182,594
-        self.assertLess(ver_n["x86"] - ver["x86"], 520_000, "Enter with ver, the cheapest command")   # 319,252
+        self.assertLess(enter["x86"] - esc["x86"], 200_000, "Enter on an empty line")         # 154,178
+        self.assertLess(zz_n["x86"] - zz["x86"], 220_000, "Enter on a word that is no command")   # 175,957
+        self.assertLess(ver_n["x86"] - ver["x86"], 520_000, "Enter with ver, the cheapest command")   # 312,615
 
     def test_code_among_the_commands_costs_a_key_and_an_empty_line_nothing(self):
         """4,096 bytes of code that never runs, among the commands' code (build(filler=n)): a letter

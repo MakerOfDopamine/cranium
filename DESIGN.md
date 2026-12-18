@@ -149,8 +149,8 @@ Each number was read from the code or the tests on 19 Dec (the file is named), n
 
 | Limit | Number | Where from | To lift |
 |---|---|---|---|
-| The loops' bytes | the key loop under 2,700 (2,316 used); the line loop under 8,192 (5,674); the outer loop, the commands' code with the line loop, under 32,768 (15,829); the whole program at most 61,439 (29,429). The 16 KB test is gone (milestone R1) | test (`Room` in `tests/test_cranium.py`; `LOOP_SPANS` in `os/cranium.py` measures them) | Cheap: budgets, not hardware. A third loop (`ROADMAP.md` milestone R2) when the commands' code nears its limit |
-| The whole program | at most 65,535 bytes (64 KiB less the one `0x00` that must follow it); 29,429 used (28,654 before milestone R1), of which 13,027 run once at boot | boot sector (one BIOS read of 128 sectors to `0x7E00`); `PROGRAM_MAX` in `tools/build.py`; `PROG_MAX` in `tools/sim/sim.c` | Dear: the instruction pointer is `DS:SI` with `DS` fixed, so it cannot leave these 64 KiB, and the head starts right after them. Needs a new boot sector (`OPEN-QUESTIONS.md` 64) |
+| The loops' bytes | the key loop under 2,700 (2,316 used); the line loop under 8,192 (5,657); the outer loop, the commands' code with the line loop, under 32,768 (15,812); the whole program at most 61,439 (29,318). The 16 KB test is gone (milestone R1) | test (`Room` in `tests/test_cranium.py`; `LOOP_SPANS` in `os/cranium.py` measures them) | Cheap: budgets, not hardware. A third loop (`ROADMAP.md` milestone R2) when the commands' code nears its limit |
+| The whole program | at most 65,535 bytes (64 KiB less the one `0x00` that must follow it); 29,318 used (28,654 before milestone R1), of which 13,027 run once at boot | boot sector (one BIOS read of 128 sectors to `0x7E00`); `PROGRAM_MAX` in `tools/build.py`; `PROG_MAX` in `tools/sim/sim.c` | Dear: the instruction pointer is `DS:SI` with `DS` fixed, so it cannot leave these 64 KiB, and the head starts right after them. Needs a new boot sector (`OPEN-QUESTIONS.md` 64) |
 | No `0x00` in the program | a `0x00` under the instruction pointer halts; a bracket scan that meets one halts too | boot sector | Not wanted: it is how the machine stops |
 | The interpreter | 512 bytes, 280 free | hardware (a boot sector) | Dear: a second stage is ruled out in "Decided" |
 | Cost of a loop or a skipped block | 5 x86 per byte, each time (brackets are matched by scanning) | boot sector (ISSUES 1.2.1) | Dear (a new bracket scheme). The layout works round it |
@@ -168,7 +168,7 @@ Each number was read from the code or the tests on 19 Dec (the file is named), n
 | The hole | `0xA0000–0xB7FFF` reads `0xFF` and ignores writes | hardware (measured in QEMU) | Not liftable |
 | Screen memory | `0xB8000–0xB8F9F`: 2,000 characters, each with a colour cell | hardware (VGA text mode) | Not liftable |
 | Working cells by the screen | `0xB8FA0–0xBFFFF`: 28,768 cells that keep what is written; they start as `0x20`/`0x07`, not zero | hardware (measured in QEMU) | Cheap: clear what is used |
-| Home | 15 cells from `0xB8FA0` (`HOME_CELLS`), one unused (`+5`) | design | Cheap: more cells are cleared at boot, 42 x86 per unit each |
+| Home | 15 cells from `0xB8FA0` (`HOME_CELLS`), two unused (`+5`, and `+7` since milestone R1) | design | Cheap: more cells are cleared at boot, 42 x86 per unit each |
 | Port stations | three cells side by side, not across a 64 KiB boundary | boot sector (ISSUES 1.1.3); the kit refuses | Not needed: there is no boundary near the screen |
 | Moving a value | 56 + 22 per cell of distance, for every unit of the value | brainfuck (ISSUES 3.1) | Not liftable: data is laid out beside its use |
 
@@ -210,27 +210,27 @@ Each number was read from the code or the tests on 19 Dec (the file is named), n
 
 ### Budgets the tests enforce
 
-All in `tests/test_cranium.py`, in the simulator, as x86 instructions (the difference between two runs unless it says "boot"), or bytes. "Now" is after milestone R1 (19 Dec; before it in brackets where it changed).
+All in `tests/test_cranium.py`, in the simulator, as x86 instructions (the difference between two runs unless it says "boot"), or bytes. "Now" is after milestone R1 and its step-3 optimisations (19 Dec, 09205b5; before R1 in brackets where it changed).
 
 | What | Limit | Now (19 Dec) |
 |---|---|---|
-| The whole program, bytes | at most 61,439 (`PROGRAM_MAX` less 4,096) | 29,429 (28,654) |
+| The whole program, bytes | at most 61,439 (`PROGRAM_MAX` less 4,096) | 29,318 (28,654) |
 | The key loop, bytes | under 2,700 | 2,316 |
-| The line loop, bytes | under 8,192 | 5,674 |
-| The outer loop (the commands' code and the line loop), bytes | under 32,768 | 15,829 (15,624: the outer loop then held everything) |
+| The line loop, bytes | under 8,192 | 5,657 |
+| The outer loop (the commands' code and the line loop), bytes | under 32,768 | 15,812 (15,624: the outer loop then held everything) |
 | With 4,096 bytes of filler among the commands: a letter, and Enter on an empty line | exactly as without | equal |
-| Boot, then Esc | 8,500,000 | 8,181,955 (8,172,260) |
+| Boot, then Esc | 8,500,000 | 8,177,100 (8,172,260) |
 | A letter, press and release | 75,000 (90,000 before R1; 300,000 in the older tests) | 67,029 |
 | Backspace | 300,000 | 69,472 |
-| Enter on an empty line | 200,000 (300,000 before R1) | 160,815 (266,507) |
-| Enter on a word that is no command (`zz`) | 220,000 | 182,594 (280,627) |
-| Enter with `ver`, the cheapest command | 520,000 | 319,252 (320,056) |
+| Enter on an empty line | 200,000 (300,000 before R1) | 154,178 (266,507) |
+| Enter on a word that is no command (`zz`) | 220,000 | 175,957 (280,627) |
+| Enter with `ver`, the cheapest command | 520,000 | 312,615 (320,056) |
 | Enter on a line of 1 or of 20 letters | 1,000,000 | |
-| Enter with `help` | 600,000 | 479,122 (479,926) |
-| Enter with `time` | 1,000,000 | 704,725 (705,506) |
+| Enter with `help` | 600,000 | 472,485 (479,926) |
+| Enter with `time` | 1,000,000 | 698,088 (705,506) |
 | Enter with `mem`, `FFFF` | 2,500,000 | |
-| Enter with `ls`; with `cat readme` | 700,000; 2,500,000 | 546,570; 1,882,818 (547,380; 1,883,628) |
-| Enter with `calc 2+3*4`; `calc 200-45*3` | 700,000; 4,000,000 | 522,037 (522,845) |
+| Enter with `ls`; with `cat readme` | 700,000; 2,500,000 | 539,933; 1,876,181 (547,380; 1,883,628) |
+| Enter with `calc 2+3*4`; `calc 200-45*3` | 700,000; 4,000,000 | 515,400; 3,401,993 (522,845; 3,409,438) |
 | `echo`, per unit of a character | between 7,000 and 7,800 | |
 | A poll that finds the drive busy | exactly 1,460 | |
 | The key probe: boot; one key byte | 10,500,000; 5,000 | |
