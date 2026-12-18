@@ -705,18 +705,25 @@ def build(probe=None, filler=0):
     def wipe_panel():
         """Rows 20 to 22, and row 19 after the top mark: every character 0. It starts at row 24
         column 1, where the line loop finds Enter's mark (until milestone R1 it came from home,
-        by a scan left along row 24's characters), with a fixed step to row 22 column 79's
-        colour. A walk left along the panel's colour cells clears the characters and stops on the
-        top mark. The way back is a scan right in strides of 5 columns, which tests only colour
-        cells that are 0x07 (the panel's, and row 23's columns 3 to 43) until row 23 column 48's,
-        which is 0 at rest (calc's countdown, black on black): fewer x86 than scanning the whole
-        panel to find the top mark and walking back, and it ends 96 cells nearer the input row
-        (ISSUES 1.2.1.1.11)."""
+        by a scan left along row 24's characters): a scan left from column 1's colour along row
+        23's colour cells, 27 columns a step, to the end mark (row 23 column 0's), which is 2
+        cells after row 22 column 79's colour. A walk left along the panel's colour cells clears
+        the characters, 8 a pass, and stops on the top mark. The way back is a scan right in
+        strides of 20 columns, which tests only colour cells that are 0x07 (the panel's, and row
+        23's columns 8 and 28) until row 23 column 48's, which is 0 at rest (calc's countdown,
+        black on black): fewer x86 than scanning the whole panel to find the top mark and walking
+        back, and it ends 96 cells nearer the input row (ISSUES 1.2.1.1.11). The strides are
+        ISSUES 1.2.1.1.14.2."""
+        p.goto(code)                                # 0x07: the reply's number is not made yet
+        p.scan(-54, lands_at=colour[PANEL + 3, 0])  # row 23 columns 54, 27, then the end mark
         p.goto(colour[PANEL + 2, 79])
-        with p.walk(-2, lands_at=colour[TOP], writes=[(screen[TOP].addr + 2, screen[PANEL + 3, 0].addr)]) as at:
-            p.clear(at - 1)
+        # 8 characters a pass: a pass's ']' and moves are paid once for 8 (512 cells to the top
+        # mark: 32 passes)
+        with p.walk(-16, lands_at=colour[TOP], writes=[(screen[TOP].addr + 2, screen[PANEL + 3, 0].addr)]) as at:
+            for k in range(1, 16, 2):
+                p.clear(at - k)
         p.goto(colour[TOP] + 10)
-        p.scan(10, lands_at=colour[PANEL + 3, ANSWER + 3])
+        p.scan(40, lands_at=colour[PANEL + 3, ANSWER + 3])
 
     @p.routine
     def reply(row, text):
