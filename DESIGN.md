@@ -127,6 +127,94 @@ On Enter the line is matched against a table of command words (`commands` in `os
 | `python3 tools/compare spec.py` | compares an original with a candidate improvement: same job first, then cost, with charts. The rules are in `tools/compare/README.md` |
 | `tools/viewer/run.sh "$PWD/build/disk.img"` | the viewer, on the real image (it needs the full path) |
 
+## Every limit the OS has today
+
+Each number was read from the code or the tests on 19 Dec (the file is named), not from memory. "Where from" is one of: **hardware** (the PC or QEMU), **boot sector** (`boot/boot.asm`, which changes only by the user's decision), **design** (a choice in `os/cranium.py` or the kit), **test** (a budget a test enforces). "To lift" is an estimate, not a measurement.
+
+### The program
+
+| Limit | Number | Where from | To lift |
+|---|---|---|---|
+| Code outside the boot code | under 16,384 bytes; 15,627 used, 757 free | test (`tests/test_cranium.py`, five `16_384` assertions; `BOOT_BYTES` in `os/cranium.py` says what boot code is) | Cheap: it is a budget, not hardware. `ROADMAP.md`, "Room to grow", replaces it |
+| The whole program | at most 65,535 bytes (64 KiB less the one `0x00` that must follow it); 28,654 used, of which 13,027 run once at boot | boot sector (one BIOS read of 128 sectors to `0x7E00`); `PROGRAM_MAX` in `tools/build.py`; `PROG_MAX` in `tools/sim/sim.c` | Dear: the instruction pointer is `DS:SI` with `DS` fixed, so it cannot leave these 64 KiB, and the head starts right after them. Needs a new boot sector (`OPEN-QUESTIONS.md` 64) |
+| No `0x00` in the program | a `0x00` under the instruction pointer halts; a bracket scan that meets one halts too | boot sector | Not wanted: it is how the machine stops |
+| The interpreter | 512 bytes, 280 free | hardware (a boot sector) | Dear: a second stage is ruled out in "Decided" |
+| Cost of a loop or a skipped block | 5 x86 per byte, each time (brackets are matched by scanning) | boot sector (ISSUES 1.2.1) | Dear (a new bracket scheme). The layout works round it |
+| Calls | none: shared code is written out again wherever it is used | brainfuck | Not liftable |
+| Cells | 8 bits, wrapping at 256 | boot sector (`inc byte`, `dec byte`) | Dear; numbers wider than 255 take several cells each |
+| Interrupts, timer | none: every device is polled, nothing ticks | boot sector (`cli`) | Dear |
+
+### The tape (memory)
+
+| Limit | Number | Where from | To lift |
+|---|---|---|---|
+| Tape | the first megabyte; the head wraps from `0xFFFFF` to 0 | hardware (real mode) | Dear |
+| Head start | `0x17E00`: 655,872 cells before the screen; the walk there costs 6.6 million x86 of the 8.2 million of a boot (simulator, 19 Dec) | boot sector | Dear (`boot.asm`); a longer stride would save about 3% (ISSUES 3.2.1) |
+| Zero RAM | `0x17E00–0x9FBFF` starts as zero; its near end is about 103,000 cells from home; `0x9FC00–0x9FFFF` is BIOS data | hardware (measured in QEMU) | Usable now, but far: the head has to walk there |
+| The hole | `0xA0000–0xB7FFF` reads `0xFF` and ignores writes | hardware (measured in QEMU) | Not liftable |
+| Screen memory | `0xB8000–0xB8F9F`: 2,000 characters, each with a colour cell | hardware (VGA text mode) | Not liftable |
+| Working cells by the screen | `0xB8FA0–0xBFFFF`: 28,768 cells that keep what is written; they start as `0x20`/`0x07`, not zero | hardware (measured in QEMU) | Cheap: clear what is used |
+| Home | 15 cells from `0xB8FA0` (`HOME_CELLS`), one unused (`+5`) | design | Cheap: more cells are cleared at boot, 42 x86 per unit each |
+| Port stations | three cells side by side, not across a 64 KiB boundary | boot sector (ISSUES 1.1.3); the kit refuses | Not needed: there is no boundary near the screen |
+| Moving a value | 56 + 22 per cell of distance, for every unit of the value | brainfuck (ISSUES 3.1) | Not liftable: data is laid out beside its use |
+
+### The screen and the input line
+
+| Limit | Number | Where from | To lift |
+|---|---|---|---|
+| Screen | 80 × 25 text, colour `0x07` | hardware (the mode the BIOS leaves) | Dear |
+| Fixed rows, no scrolling | title row 0; panel rows 20–22; row 23 for the clock, `mem`, `calc`; input row 24; rows 1–19 unused (but for the top mark on row 19) | design (moving text costs value × distance) | Medium: page mode, or hardware scrolling (`ROADMAP.md` milestone 13) |
+| A reply | one panel row (row 22); `help`'s line may be 74 characters and is 52 (`reply_col` must stay under 80) | design | Cheap: `help` from the disk (`OPEN-QUESTIONS.md` 40) or a second row |
+| Reply numbers | each reply's number is carried to the panel one unit at a time, about 7,000 x86 per unit; 4 replies now | design (ISSUES 3.1.3) | Cheap while there are few |
+| Input line | 75 characters (`LINE_MAX`, columns 2 to 76); more are refused without a sign | design (flags reach three cells past the cursor) | Medium |
+| Keys | 26 letters, 10 digits, space, `+ - *` (keypad; main `-`; `=` types `+`): 40 characters. Backspace, Enter, Esc. No Shift, capitals, punctuation, arrows, or key repeat handling of its own | design (each key is a case in the key loop: about 40 bytes, about 400 x86 on every key byte) | Medium: Shift needs a state cell and a second set of cases |
+| Keyboard | PS/2 controller at ports `0x60`/`0x64`, scancode set 1, status exactly `0x1D` | hardware; measured in QEMU only (ISSUES 19) | Unknown without a real machine |
+
+### Commands
+
+| Limit | Number | Where from | To lift |
+|---|---|---|---|
+| Command words | 11, in one table; a line is a command only as its whole word; each word adds about 180 bytes to the tree that every Enter scans | design | Cheap per word; the tree's size is the cost (ISSUES 1.2.1.1.15) |
+| Arguments | one, after exactly one space, starting at a fixed column (7 for `echo` and `calc`, 6 for `cat`) | design | Medium |
+| `echo` | about 7,400 x86 per unit of every character (a full line: about 62 million) | design (ISSUES 3.1.1) | Medium |
+| `calc` | numbers 0 to 255, wrapping; `+ - *` (and `x`), `*` first; no division, parentheses or spaces; an operator needs a number after it | design (8-bit cells) | Medium to dear: wider numbers are arithmetic over several cells |
+| `mem` | 4 hex digits: KB above 1 MB from the clock chip's registers `0x18`, `0x17`, so at most `FFFF` (64 MB); no label | hardware (the registers) and design | Cheap for a label; dear for decimal |
+| `time` | hh:mm:ss, only if the chip is in BCD, 24-hour mode (register B `0x02`, `0x03`, `0x0A` or `0x0B`); it does not tick | design (ISSUES 24) | Medium |
+
+### Files
+
+| Limit | Number | Where from | To lift |
+|---|---|---|---|
+| File table | 16 entries of 16 bytes, one sector (255) | design | Medium: a second table sector |
+| Names | 1 to 7 characters, lower-case letters and digits | design (8 compared cells, with the cursor) | Cheap to shorten, medium to lengthen |
+| A file | one sector: 3 lines of 80 printable ASCII characters | design (the panel's three rows; a wait is needed between sectors) | Medium: needs a place to show more |
+| Sectors | files 129–253; 254 is the listing `ls` shows, written by the build; 255 the table. The sector number is one byte (`0x1F4` and `0x1F5` get 0) | design | Medium |
+| Half of each disk word is lost | 256 useful bytes per 512-byte sector | boot sector (`,` reads 8 bits of a 16-bit port; ISSUES 1.1.2) | Dear (`boot.asm`), or another device |
+| Read-only | nothing writes to the disk; writing through `.` is untested | design | Unknown: untested |
+| Drive | the first IDE drive at ports `0x1F0–0x1F7`, status exactly `0x58`; no disk or an error status hangs `ls` and `cat` | design (ISSUES 1.1.2.5) | Medium |
+| Serial port | the banner goes to COM1 with no set-up; nothing is read from it | design (ISSUES 22) | Cheap |
+
+### Budgets the tests enforce
+
+All in `tests/test_cranium.py`, in the simulator, as x86 instructions (the difference between two runs unless it says "boot").
+
+| What | Limit | Now (19 Dec) |
+|---|---|---|
+| Code outside the boot code | 16,384 bytes | 15,627 |
+| Boot, then Esc | 8,500,000 | 8,172,260 |
+| A letter, press and release | 90,000 (300,000 in the older tests) | 67,029 |
+| Backspace | 300,000 | 69,472 |
+| Enter on an empty line | 300,000 | 266,507 |
+| Enter on a line of 1 or of 20 letters | 1,000,000 | |
+| Enter with `help` | 600,000 | 479,926 |
+| Enter with `time` | 1,000,000 | 705,506 |
+| Enter with `mem`, `FFFF` | 2,500,000 | |
+| Enter with `ls`; with `cat readme` | 700,000; 2,500,000 | 547,380; 1,883,628 |
+| Enter with `calc 2+3*4`; `calc 200-45*3` | 700,000; 4,000,000 | 522,845 |
+| `echo`, per unit of a character | between 7,000 and 7,800 | |
+| A poll that finds the drive busy | exactly 1,460 | |
+| The key probe: boot; one key byte | 10,500,000; 5,000 | |
+
 ## Real-mode memory map (reference)
 
 | Range | Contents |

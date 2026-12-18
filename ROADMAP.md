@@ -8,6 +8,8 @@ Written overnight on 16 Dec as a plan for the next builder. Nothing in it was bu
 
 **Status (18 Dec, overnight):** milestones 9 (`echo`, with the two room-making changes first), 10 (`ls`, `cat`) and 11 (`calc`) are built, within the 16 KB test (233 bytes to spare, no reserve used). Where the build differs from the plan is in `OPEN-QUESTIONS.md` from item 50 on.
 
+**Status (19 Dec, early morning):** the plan for giving the OS room to grow past the 16 KB test was added: "Room to grow (milestones R1 to R3)", placed before milestone 12, with a prototype's measurements. Nothing of it is built. The decisions it needs are in `OPEN-QUESTIONS.md`, "Overnight 18 Dec: room to grow". A list of things to pick from is at the end, "Ideas to pick from".
+
 A normal hobby OS grows in a known order: print text, clear the screen, read the keyboard, echo keys, edit a line, run commands, read the clock, and so on. This file puts those steps in order for Cranium, least complex first. Each step says what you see, which hardware it touches, how it fits brainfuck's prices, how it is tested, and when it is done.
 
 Numbers marked **measured** were measured tonight, in the simulator or in QEMU, with throwaway probe programs. Numbers marked **estimate** are worked out, not run. Facts marked **from memory** are not checked.
@@ -28,6 +30,9 @@ Numbers marked **measured** were measured tonight, in the simulator or in QEMU, 
 | 9 | Arguments | `echo hello` shows `hello` on the panel | built (18 Dec) |
 | 10 | Files | `ls` lists the files on the disk; `cat readme` shows one | built (18 Dec) |
 | 11 | `calc` | `calc 2+3*4` shows `14` | built (18 Dec) |
+| R1 | Room to grow: rings | nothing new; Enter on an empty line gets cheaper, and command code stops costing every Enter | planned (19 Dec), needs your yes (`OPEN-QUESTIONS.md` 61) |
+| R2 | A third ring | nothing new; big, rare commands stop costing the others | planned, built only when needed |
+| R3 | Boot bytes back | nothing new; about 6,000 more bytes for commands (estimate) | planned, built only when needed |
 | 12 | Beep (was 9) | the PC speaker sounds | later |
 | 13 | A terminal that scrolls (was 10) | output moves up the screen | later, needs a decision |
 | 14 | A small store in RAM (was 11) | save and recall a line of text | later, needs the kit to grow |
@@ -555,6 +560,187 @@ They mirror `OPEN-QUESTIONS.md`, "Overnight 17 Dec: arguments, files, calc". Eac
 9. **A missing disk hangs `ls` and `cat`.** Default: accepted, as for the keyboard.
 10. **The milestones were renumbered:** beep, scrolling, the store in RAM and tasks are now 12 to 15.
 
+## Room to grow (milestones R1 to R3)
+
+Written on 19 Dec, early morning, as the plan for the next builder. Nothing in this part is built. You said of the 16 KB limit: "this seems like a good project to work on for this night. expand this limit". Numbers marked **measured** were measured that night in the simulator, on copies of `os/cranium.py` at 15fb3f0 kept in the scratchpad (their core is in appendix 3). Numbers marked **estimate** are worked out, not run. Times assume QEMU runs about 2 billion x86 a second, which is rough.
+
+These come before milestone 12 because every later milestone adds command code, and 757 bytes are free.
+
+### What the limit is, and what it costs to pass it
+
+The test keeps the program outside its boot code under 16,384 bytes. That is a budget, not hardware. The hardware limit is the 64 KiB the boot sector loads (65,535 bytes of program; 28,654 used).
+
+Where the bytes are (measured, `tools/build.py os/cranium.py -o cranium --report`):
+
+| Part | Bytes |
+|---|---|
+| Boot code, run once (`title` 4,949, `to_screen` 4,430, `layout` 1,793, `say` 959, the rest 896) | 13,027 |
+| The key loop: every key byte scans it (`key` 1,822, `advance` 224, `to_cursor` 181, `wait_key` 71, `to_home` 21) | 2,316 |
+| What every Enter needs: `wipe_panel` 205, the tree and its shifts about 2,900, `wipe_line` and its `to_cursor` about 300 | about 3,400 |
+| What only some lines need: reply texts 1,658, `clock` 1,603, `memory` 1,083, `calc` with `pull` and `show_answer` 1,793, `disk` and `lookup` 1,558, `echo` 903, `show_file` 122, the reply switch and the trips between rows, about 1,200 | about 9,900 |
+| **Outside the boot code** | **15,627** |
+
+Where an Enter's cost goes (measured: Enter on an empty line, 266,507 x86, by routine):
+
+| Part | x86 | Of which bracket scanning |
+|---|---|---|
+| The outer loop's `]`, scanning back over all 15,624 bytes (`main_loop`) | 93,429 | 92,309 |
+| `command`: the tree run, and every body skipped | 74,128 | 57,042 |
+| `wipe_panel` (real work: 256 cells cleared) | 36,952 | 17,316 |
+| The Enter key itself, press and release (`key`, `to_home`, `to_cursor`, `advance`, `wait_key`; `to_cursor` also counts the line wipe's use of it) | 46,732 | 24,034 |
+| `disk`, `echo`, `show_file` skipped; `wipe_line` | 15,266 | 11,492 |
+| **Total** | **266,507** | **202,193** |
+
+Three quarters of an empty Enter is scanning code that does not run.
+
+How it grows (measured: filler code that never runs added among the commands; the same figures for every kind of line):
+
+| Filler | Program | A letter | Enter, empty line | Enter, `help` | Boot, then Esc |
+|---|---|---|---|---|---|
+| 0 | 28,654 | 67,029 | 266,507 | 479,926 | 8,172,260 |
+| 1,024 | 29,683 | 67,029 | 276,818 | 490,237 | 8,177,411 |
+| 4,096 | 32,755 | 67,029 | 307,538 | 520,957 | 8,192,771 |
+| 16,384 | 45,043 | 67,029 | 430,418 | 643,837 | 8,254,211 |
+| 32,768 | 61,427 | 67,029 | 594,258 | 807,677 | 8,336,131 |
+
+So under today's layout **every Enter costs 10.0 x86 more per byte of command code added, about 10,240 per KiB**, a letter costs nothing more, and the boot 5.0 per byte. Simply deleting the test would work: a full 64 KiB would make an empty Enter about 635,000 x86 (estimate), a third of a millisecond. But it charges the commonest thing a person does at the prompt for every command that exists.
+
+### The layout: rings
+
+The interpreter has no jump. The instruction pointer gets past code only by running it or by a bracket scan, 5 x86 per byte either way, and a `]` that loops scans its whole body back. Nesting `if`s does not help: a scan is as long as the bytes it passes. The one thing that is free is code the pointer never reaches: **code after a loop's `]` costs nothing while that loop keeps going round.**
+
+So the loops are nested by how often their code runs, innermost the most often:
+
+```
+[ ring 2: the commands
+    [ ring 1: the line loop
+        [ ring 0: the key loop ]          every key byte
+        on Enter: wipe the panel, run the tree
+        if the line needs no command's code (empty, clear, no command: "?"):
+            answer, wipe the line, and stay in this loop
+    ]
+    the commands' code: time, mem, calc, the disk, the reply texts, echo; wipe the line
+]
+```
+
+Ring 0 is today's key loop, untouched. Ring 1 goes round again by itself after a line it could finish. Only when a command matched does its loop end; then the commands' code runs and the outer `]` scans back over everything, as it does on every Enter today. This is ISSUES 1.2.1.1.1 (the key loop taken out of the main loop) done once more, one level up. A third ring works the same way (R2).
+
+What each kind of line pays, per byte of code:
+
+| Line | Ring 0 | Ring 1's own code | Ring 2's own code | A ring 3 |
+|---|---|---|---|---|
+| A key byte | 10 | 0 | 0 | 0 |
+| Enter: empty, `clear`, unknown | 10 | 10 | 0 | 0 |
+| Enter: a command of ring 2 | 10 | 10 | 10 | 0 |
+| Enter: a command of ring 3 | 10 | 10 | 10 | 10 |
+
+(x86 per byte, about: 5 to run past or skip it, 5 when the `]` of the loop that goes round scans back. The measured slopes below are 10.0.)
+
+The prototype (measured; it does the same job as today's program on all 69 scripts of `tools/compare/specs/os_cases.py`: whole screen, home, every port write, the head's last cell):
+
+| Event | Today | Two rings | Change |
+|---|---|---|---|
+| A letter, press and release | 67,029 | 67,029 | 0 |
+| Enter on an empty line | 266,507 | 173,508 | −92,999 |
+| Enter on an unknown word (`zz`) | 280,627 | 191,545 | −89,082 |
+| Enter with `clear` | 294,484 | 201,485 | −92,999 |
+| Enter with `help` | 479,926 | 495,036 | +15,110 |
+| Enter with `ver` | 320,056 | 335,166 | +15,110 |
+| Enter with `time`, 23:59:59 | 705,506 | 720,639 | +15,133 |
+| Enter with `mem` | 481,099 | 496,232 | +15,133 |
+| Enter with `echo a` | 1,011,918 | 1,027,028 | +15,110 |
+| Enter with `ls` | 547,380 | 562,484 | +15,104 |
+| Enter with `cat readme` | 1,883,628 | 1,898,732 | +15,104 |
+| Enter with `calc 2+3*4` | 522,845 | 537,951 | +15,106 |
+| Boot, then Esc | 8,172,260 | 8,179,815 | +7,555 |
+| Program, bytes (outside the boot code) | 28,654 (15,627) | 30,088 (17,056) | +1,434 (+1,429) |
+
+Summed over the 69 scripts: 0.12% fewer x86, cheaper on 22, dearer on 47 (by 7,555 on the 17 that only type, by about 15,100 per command run on the rest). That is "Mixed", with dearer cases that happen in use, so it is your decision (`OPEN-QUESTIONS.md` 61). The commands are dearer because the prototype is 1,429 bytes longer (a second copy of the line's wipe, the `?` reply's own trip to the panel, the trips home to set the loops' cells), and every command pays 10 x86 for each of them.
+
+And how the prototype grows (measured, filler among the commands in ring 2, and in a ring 3 in a second copy that has one command there):
+
+| Filler | Program | A letter | Enter, empty line | Enter, `help` | Enter, the ring-3 command |
+|---|---|---|---|---|---|
+| none | 30,088 | 67,029 | 173,508 | 495,036 | |
+| 4,096 in ring 2 | 34,189 | 67,029 | 173,508 | 536,067 | |
+| 16,384 in ring 2 | 46,477 | 67,029 | 173,508 | 658,947 | |
+| 32,768 in ring 2 | 62,861 | 67,029 | 173,508 | 822,787 | |
+| three rings, none | 31,022 | 67,029 | 179,002 | 500,632 | 315,378 |
+| three rings, 32,768 in ring 3 | 63,795 | 67,029 | 179,002 | 500,632 | 643,129 |
+| three rings, 16,384 in ring 2 and in ring 3 | 63,800 | 67,029 | 179,002 | 664,543 | 643,200 |
+
+(The three-ring copy's empty line is 5,494 dearer than the two-ring copy's because its one extra word sits in the tree, and its case walks home and back: 600 bytes in ring 1.)
+
+So with rings: an empty line or an unknown word costs the same however much command code there is; a command of ring 2 pays 10.0 x86 per byte of ring 2 and nothing for ring 3; and the 64 KiB can be filled with an empty Enter still at about 175,000 x86 and `help` under 850,000.
+
+What rings do not fix:
+
+- A command still pays for its neighbours in the same ring. Within a ring there is no cheaper order: every body not run is scanned once forwards and once backwards.
+- The tree stays in ring 1 and grows by about 180 bytes a word (ISSUES 1.2.1.1.15): about 1,800 x86 on every Enter per command added.
+- `help`'s line holds about four more words (ISSUES 29), and a reply's number costs about 7,000 x86 per unit (ISSUES 3.1.3). Both are met before any limit on bytes.
+
+### Milestone R1: rings
+
+**You see:** nothing new. Every line answers as before.
+
+**Steps, each a commit that passes the tests:**
+
+1. **Measuring.** A function beside `BOOT_BYTES` in `os/cranium.py` that gives the bracket span of each loop of `main_loop` (the offset of its `[` and of the matching `]`, from the program's bytes and the listing: the prototype's `spans.py` did it in 20 lines). `BOOT_BYTES` adds up named routines, which cannot say how long a loop is. And `build(filler=n)`: `n` bytes of code that never runs, placed among the commands (a `when` on a cell that is 0, holding `+-` pairs), for the test of step 4.
+2. **The two rings**, as in appendix 3: a home cell for the line loop (`0xB8FA5`, unused today) and one more home cell ("a line waits for the commands"); the tree's cases only set flags and the reply's number (`time` and `mem` run inside their cases today); a flag near the input row says "this line needs no command's code"; the line loop answers `?` itself. Esc, `halt` and `reboot` must end every loop: Esc leaves both flags clear, so the outer loop sees `alive` at 0.
+3. **Compare** with `tools/compare` against the commit before, on all the lists of `specs/os_cases.py`. Expected: "Mixed", as the prototype. The builder then takes bytes out of the command path where a spec says "Cheaper": one copy of the line's wipe instead of two (about 300 bytes, estimate), the `?` written on the way back from `wipe_panel`, the flags nearer the tree.
+4. **The tests change** (next part). The five `16_384` assertions go.
+5. `DESIGN.md`: the loops, the new cells, and the limits table.
+
+**Tests that replace the 16 KB test** (all in the simulator; your numbers to change, `OPEN-QUESTIONS.md` 62). Each limit is the prototype's measured figure plus headroom; the headroom is a pick.
+
+| Test | Today | Prototype | Limit |
+|---|---|---|---|
+| The whole program, bytes | 28,654 | 30,088 | at most 61,439: `build.PROGRAM_MAX` (65,535) less 4,096 |
+| The key loop's span, bytes | 2,316 | 2,316 | under 2,720 |
+| A letter, press and release | 67,029 | 67,029 | under 75,000 (90,000 today) |
+| The line loop's span, bytes | | 6,562 | under 8,192 |
+| Enter on an empty line | 266,507 | 173,508 | under 200,000 (300,000 today) |
+| Enter on an unknown word | 280,627 | 191,545 | under 220,000 |
+| The commands' ring's span, bytes (the line loop included) | 15,624 | 17,053 | under 32,768 |
+| Enter with `ver`, the cheapest command | 320,056 | 335,166 | under 520,000 |
+| With 4,096 bytes of filler among the commands: a letter, and Enter on an empty line | | equal | exactly equal to the build without filler |
+| Each command's own limit (`help`, `time`, `mem`, `ls`, `cat`, `calc`, `echo` per unit) | | | as today |
+| Boot, then Esc | 8,172,260 | 8,179,815 | under 8,500,000, as today |
+
+Why these: the key loop's bytes and a letter's x86 are the same limit seen twice (10 x86 per byte, twice per letter), and so are each ring's bytes and its cheapest Enter; the byte test says which loop grew, the x86 test catches cost that is not bytes. The limit on the commands' ring bounds what a command pays for its neighbours: at 32,768 bytes, about 330,000 x86 of scanning, 0.16 ms (estimate). The filler test is the one that proves the point of this milestone and would fail if a command's code slipped back into the line loop.
+
+**Risks:**
+
+- The kit tracks what cells hold across loops, and the commands now start in another loop than the tree that set their flags. The prototype needed a `forget` for each flag and one `assume` at the start of the commands' code; the simulator's checks passed on every script. A wrong `assume` shows there as a failed check, not as a silent error.
+- Code relative to the cursor is unchecked (ISSUES 3.3.3). The whole-screen tests and the 600 random sequences of the model test are the guard; they must pass unchanged.
+- The prototype uses three colour cells of row 23 (columns 77 to 79, under the clock's last digits) as flags while a line runs. They are `0x07` again before a key is read; if one is left wrong the clock's digit changes colour.
+- The whole test suite was not run on the prototype (the tests load `os/cranium.py`). The 69 scripts cover every command but not every edge the suite has.
+- QEMU: the change is in loops and flags, nothing a device sees differently; the suite's QEMU tests are the check. No new hardware fact is needed.
+
+**Estimate:** one night for a builder: the prototype exists, most of the time goes into the comparison and the byte trimming (estimate). About 1,000 to 1,400 bytes more than today (estimate; the prototype is 1,429).
+
+**Done when:** the suite passes with the new tests; `tools/compare` on the 69 scripts shows the same job and the figures; an Enter on an empty line is under 200,000 x86.
+
+### Milestone R2: a third ring (only when needed)
+
+**When:** the commands' ring nears its limit (32,768 bytes), or one command is so big that the others should not pay for it: an editor, a script runner, a game.
+
+**How:** one more loop around ring 2, with its own home cell, and the big command's code after ring 2's `]`. The tree's case for such a command sets a flag for ring 3; ring 2's code does nothing for that line and its loop ends. Measured in the three-ring prototype: 32,768 bytes there cost ring 2's commands nothing, and the command there 10 x86 per byte of everything (643,129 for a body that does nothing in a full 64 KiB).
+
+**The rule for where a command goes:** by how often it runs and how big it is. In the line loop: only what nearly every Enter needs. In ring 2: ordinary commands. In ring 3: a command over about 2,000 bytes that is used now and then, where 0.3 ms at its start does not matter (estimates).
+
+**Tests:** ring 3's span is bounded only by the whole program's limit. The filler test, repeated for ring 3 against a ring-2 command (`help` exactly equal).
+
+**Risk:** halting from ring 3 needs every loop's cell cleared; the prototype did it for `halt` and `reboot` (two more `-` each).
+
+### Milestone R3: boot bytes back (only when needed)
+
+**When:** the whole program nears 61,439 bytes.
+
+**How:** the boot code is 13,027 bytes written for few x86, not few bytes (ISSUES 1.4.1): the title's 4,949 bytes are runs between cells that a scan or a loop could shorten, and `to_screen`'s 4,430 are one stride that a walk in two stages (long strides, then short) could cut. About 6,000 bytes back for a boot some 100,000s of x86 dearer (estimate, not tried). Compare with `tools/compare`; boot-then-Esc is the case that gets dearer, once per boot.
+
+**Beyond the 64 KiB** nothing is planned: it needs a new boot sector or self-loading code, and is a question for you (`OPEN-QUESTIONS.md` 64, ISSUES 1.4).
+
 ## Milestone 12: beep (was 9)
 
 **You see (hear):** `beep` sounds the speaker for a moment.
@@ -781,3 +967,215 @@ p.assume(Z - 2, 7); p.set(Z - 2, 0)
 p.goto(Z - 4)
 p.scan(-2, lands_at=flag)                        # back along the colours to the window's (0)
 ```
+
+## Appendix 3: the 19 Dec prototype's core (rings)
+
+A copy of `os/cranium.py` at 15fb3f0 with these changes; everything not shown is as in the OS. `HOME_CELLS` is 16. The cells: `stay = p.cell(HOME + 5)` (the line loop's), `heavy_flag = p.cell(HOME + 15)` ("a line waits for the commands"), `light = colour[23, 79]` (`0x07` at rest; 1 while the tree runs, 0 once a command matched), `time_flag, mem_flag = colour[23, 78], colour[23, 77]` (`0x07` at rest). In the table of commands, `time` and `mem` only add 1 to their flags, and `node()`'s `matched()` takes 1 off `light` for every word but the empty line and `clear`. `ballast()` is the filler. Not byte-tuned.
+
+```python
+@p.routine
+def match():
+    """Tier 1: the tree. Leaves the reply's number in `code`, the commands' flags, and `light`
+    (1: nothing matched, or a line tier 1 finishes itself; 0: a command for tier 2)."""
+    p.assume(code, 0x07)
+    p.add(code, 1 - 0x07)
+    p.assume(light, 0x07)
+    p.add(light, 1 - 0x07)
+    shift(-1)
+    node("")
+    p.set(screen[24, 2], 1)
+    shift(1)
+
+@p.routine
+def question():
+    """Tier 1's only reply: "?" on row 22 column 0 if `code` is 1 (else it is 0). By scans:
+    left along row 23's colours to the end mark, and back right in strides of 5 columns to
+    row 23 column 48's colour (0 at rest), as wipe_panel() comes back."""
+    p.forget(code)
+    with p.when(code):
+        p.goto(colour[23, 45])
+        p.scan(-10, lands_at=colour[23, 0])
+        p.assume(screen[PANEL + 2, 0], 0)
+        p.set(screen[PANEL + 2, 0], ord("?"))
+        p.goto(colour[PANEL + 2, 8])
+        p.scan(10, lands_at=colour[PANEL + 3, ANSWER + 3])
+    p.add(code, 0x07)
+
+@p.routine
+def heavy():
+    """Tier 2: what the matched command does. Runs after the line loop has ended."""
+    for c in (time_flag, mem_flag, calc_flag, code, echo_flag, prompt, screen[24, 2]):
+        p.forget(c)
+    p.assume(cmos.data, 0)
+    p.add(time_flag, -0x07)
+    with p.when(time_flag):
+        clock()
+    p.add(time_flag, 0x07)
+    p.add(mem_flag, -0x07)
+    with p.when(mem_flag):
+        memory()
+    p.add(mem_flag, 0x07)
+    p.add(calc_flag, -0x07)
+    with p.when(calc_flag):
+        calc()
+    p.add(calc_flag, 0x07)
+    disk()
+    ballast()
+    p.assume(panel_code, 0)
+    p.forget(code)
+    p.drain(code, panel_code)
+    p.add(code, 0x07)
+    p.assume(screen[PANEL + 2, reply_col - 1], 0)
+    cases = {i: (lambda t=t: reply(2, t)) if i else nothing for i, t in enumerate([None] + replies)}
+    cases[FILE] = lambda: p.add(file_mark, 1)
+    p.switch(panel_code, screen[PANEL + 2, reply_col - 1], cases)
+    show_file()
+    echo()
+    wipe_line()
+    p.assume(screen[24, 1], 0)
+
+@p.routine
+def run_line():
+    """Tier 1, on Enter: wipe the panel, match the line. A line that needs no command's code
+    (empty, clear, or no command: "?") is finished here and the line loop goes on; for any
+    other the line loop ends and tier 2 runs."""
+    p.add(heavy_flag, 1)
+    wipe_panel()
+    match()
+    p.forget(light)
+    with p.when(light):
+        question()
+        wipe_line()
+        p.assume(screen[24, 1], 0)
+        p.add(stay, 1)
+        p.add(heavy_flag, -1)
+    p.add(light, 0x07)
+
+@p.routine
+def main_loop():
+    """Three loops. Tier 0: key bytes, until Enter or Esc. Tier 1: the line loop, which
+    runs lines that need no command code. Tier 2: the command code, outside the line loop."""
+    p.set(alive, 1)
+    with p.loop(alive):
+        p.set(stay, 1)
+        with p.loop(stay):
+            p.add(stay, -1)
+            p.set(typing, 1)
+            with p.loop(typing):
+                wait_key()
+                to_cursor()
+                key()
+                to_home()
+            with p.when(entered):
+                run_line()
+        p.forget(heavy_flag)
+        with p.when(heavy_flag):
+            heavy()
+```
+
+## Ideas to pick from
+
+Written 19 Dec because you asked for a broad list: "the obvious 'things to work on' are 16K/64K, and the scripting language, and after that i'm kinda out of good ideas of what makes a good OS". This is what small and hobby systems usually grow, plus what Cranium's own issues point at. Nothing here is planned until you pick.
+
+Sizes are estimates, not measurements. **S**: under about 500 bytes, part of a night. **M**: about 500 to 2,500 bytes, a night. **L**: more than that, or it waits on a decision of yours or on something untested. "Drives it" says what the size or the risk really is here: bytes in a ring, x86 per key or per Enter, the kit, or `boot/boot.asm` (always your decision).
+
+**The five I would do next are marked ★**, with the reason. They are picked because each is small or medium, shows on the screen, and opens the way for several others.
+
+### Room and speed
+
+| Idea | What you get | Size, and what drives it | Needs |
+|---|---|---|---|
+| ★ Rings (milestone R1) | room for commands well past 16 KB; an empty Enter a third cheaper | M: about 1,400 bytes; every command about 15,000 x86 dearer | your yes (`OPEN-QUESTIONS.md` 61). **Why first: everything below adds command code, and 757 bytes are free** |
+| A third ring; boot bytes back (R2, R3) | the rest of the 64 KiB | S each, when needed | R1 |
+| The key wait at the cursor (ISSUES 1.2.1.1.6) | a letter about 10,000 x86 cheaper of 67,000 | M: the kit must express a loop that ends on a cell found at run time | the kit's moving loops (ISSUES 3.3) |
+| Key releases dropped early (ISSUES 1.2.1.1.7) | each release about 3,700 x86 cheaper | S in bytes; the simulator cannot model reading a port twice | a simulator change |
+| A cheaper `echo` (ISSUES 3.1.1) | `echo` a third cheaper | M: 732 bytes among the commands; free for other lines once R1 is in | R1 |
+| A shorter walk at boot (ISSUES 3.2.1) | boot about 3% cheaper | S | your answer there |
+| The head starts next to the screen | boot 8.2 million → about 1.6 million x86 (the walk is 6.6 million) | S in x86 assembly, but it is `boot.asm` and changes "Decided" | your decision |
+| A faster bracket scheme in the boot sector (ISSUES 1.2.1) | every loop and skip cheaper; rings matter less | L: 280 bytes are free in the boot sector; code that changes itself must still work; the simulator's tables change | your decision (`OPEN-QUESTIONS.md` 1) |
+| More than 64 KiB of code (ISSUES 1.4) | room without end | L: `boot.asm`, or code that loads code | your decision (`OPEN-QUESTIONS.md` 64) |
+
+### Typing and the screen
+
+| Idea | What you get | Size, and what drives it | Needs |
+|---|---|---|---|
+| ★ Shift, capitals and punctuation | a real keyboard: `A`, `!`, `.`, `/`, `=`, quotes | M: a "Shift is down" cell and a second set of cases; the key loop grows, so every key byte gets dearer (about 400 x86 per key added, measured for five) | a raised key-loop limit (`OPEN-QUESTIONS.md` 62). **Why: a scripting language and file names with a dot both need characters the keyboard cannot type today** |
+| The last line again (history of one) | Up brings back the line just run | M: the line is wiped after Enter today; keeping a copy means moving it (value × distance) or two input rows used in turn | |
+| Cursor keys inside the line | fix a typo without deleting back to it | L: the cursor is "the first empty cell"; a cursor in the middle of text needs a new line editor | |
+| Page mode for output (milestone 13a) | output longer than three rows, shown a page at a time | M: a bigger panel (rows 1 to 22) and a "more" wait | |
+| Hardware scrolling (milestone 13b) | a terminal that scrolls | L: home and the input row must move with the window; ports from memory, unchecked | a probe first |
+| Colours | `color` sets the text colour; errors in red | S: colour cells are written like any other | |
+| A clock that ticks | the time on row 0, always right | M: a clock read in the idle loop, so every poll gets dearer; or only once per key | |
+| A sign when the line is full or a key is refused | no silent refusal | S: bytes in the key loop | |
+
+### Files and the disk
+
+| Idea | What you get | Size, and what drives it | Needs |
+|---|---|---|---|
+| ★ `help` and messages from the disk (`OPEN-QUESTIONS.md` 40) | `help` on three rows, `help cat` per command, whole-sentence errors instead of `?`; about 1,000 bytes of reply text leave the program | S to M: text on the disk costs no program bytes; one sector read per message (about 550,000 x86, as `ls`) | **Why: `help`'s line is full after four more words (ISSUES 29), and it is the cheapest way to make the OS explain itself** |
+| ★ A probe: can brainfuck write a sector? | the answer that decides `save`, an editor, a real file system | S: a throwaway program in QEMU, as the read was probed; `.` writes 8 bits of a 16-bit port, so the same half-byte question (ISSUES 1.1.2) | QEMU. **Why: an hour's probe decides whether a third of this list is possible at all** |
+| Writing files: `save name`, `rm` | text you typed is still there after a reboot | M to L: the table must be rewritten; no undo | the probe |
+| Files longer than one sector, with `more` | a real text file | M: a wait between sectors (measured: needed) and page mode | page mode |
+| More than 16 files, longer names | | S to M: a second table sector; each name cell is 1 more compare per entry | |
+| A missing or failed disk answers instead of hanging (ISSUES 1.1.2.5) | `ls` says "no disk" | M: a counted wait; counting costs per unit | |
+| A store in RAM (milestone 14) | keep lines without a disk | M | the kit's moving loops (ISSUES 3.3) |
+
+### Programs
+
+| Idea | What you get | Size, and what drives it | Needs |
+|---|---|---|---|
+| ★ `run name`: a file's lines run as commands | scripts with no new language: each line of a file is put on the input row and run as if typed | M: the disk read already lands bytes on the screen; the new part is running a line and coming back for the next. A ring-3 command | R1. **Why: it is the scripting language's first step and reuses everything that exists; `if` and variables can be added to it one at a time** |
+| A scripting language | variables, `if`, loops | L: each feature is a command of its own; numbers are 0 to 255 | `run`, Shift |
+| `calc` with bigger numbers, `/`, `%`, parentheses | a calculator worth using | M to L: numbers over several cells; division by repeated subtraction | |
+| Variables: `set x 5`, used in `calc` and `echo` | a little state between lines | M: where they live, next to the input row | |
+| Brainfuck programs from the disk, run by the OS's own interpreter | the OS runs programs it was not built with | L: the code must be copied over a part of the program set aside for it, 650,000 cells from the screen (about 7 million x86 each way, estimate); untested | a probe; your view of ISSUES 1.4 |
+| A game (guess the number, snake by key presses) | something to show people | M each; no timer, so nothing moves by itself | R1; a ring-3 command |
+
+### Time and sound
+
+| Idea | What you get | Size, and what drives it | Needs |
+|---|---|---|---|
+| Beep (milestone 12) | sound | S; ports from memory; QEMU cannot prove it without a display | a probe |
+| `date` | day, month, year from the clock chip | S to M: `time`'s code again, about 1,200 bytes unless the digits become one loop (ISSUES 1.2.1.1.12) | |
+| `sleep n`, and a timer without interrupts | waits of a known length; later a clock that ticks, a blinking cursor | M: poll the clock chip's seconds, or the timer chip's counter (port `0x40`, from memory) | a probe |
+| `uptime` | time since boot | M: two times subtracted in BCD | |
+
+### Hardware
+
+| Idea | What you get | Size, and what drives it | Needs |
+|---|---|---|---|
+| The serial port set up, and output copied to it (ISSUES 22) | the OS's replies in a file or a terminal, without a screen | S for set-up; M for copying replies (a station by the panel) | |
+| A serial console: keys from COM1 too | drive the OS from a terminal; faster tests than `sendkey` | M: a second status poll in the idle loop, so each poll gets dearer | |
+| A real PC | Cranium on metal | L and unknown: the keyboard's status values, the BIOS's memory picture and the disk are measured in QEMU only (ISSUES 19, 3.2, 1.1.2.5) | a machine with a PS/2 port and an IDE disk |
+| Keyboard lights | Caps Lock's light follows a flag | S: two bytes to port `0x60`, with a wait (from memory) | |
+| Graphics | pixels | L: the mode switch is dozens of port writes with no BIOS to call (interrupts are off); screen memory moves into the range that ignores writes in text mode (from memory) | a probe |
+| A mouse | a pointer | L: three-byte packets on the keyboard's port, which the boot switches off today | |
+
+### Tasks and memory
+
+| Idea | What you get | Size, and what drives it | Needs |
+|---|---|---|---|
+| Tasks that take turns (milestone 15) | a clock that ticks while you type | L: no interrupts, so each task is a block that does one small step; every block is scanned on every pass | rings; your decisions |
+| A memory allocator | blocks of memory handed out and taken back | L, and I would not: there are no pointers to hand out (ISSUES 3). The brainfuck way is fixed places beside their use | |
+
+### Explaining itself
+
+| Idea | What you get | Size, and what drives it | Needs |
+|---|---|---|---|
+| Error messages | "no such file", "bad number" instead of `?` | S each from the disk; about 150 bytes each from code | `help` from the disk |
+| `mem` in decimal with a label, low memory too | a line a person can read | M: decimal of a 16-bit number | |
+| A boot screen | what was found: memory, disk, clock mode | S to M | |
+| `about` or `sysinfo` | version, program size, free bytes (written in by the build) | S | |
+
+### Tools (nothing here changes what the OS shows)
+
+| Idea | What you get | Size, and what drives it | Needs |
+|---|---|---|---|
+| The kit: loops that end on another cell (ISSUES 3.3) | the store in RAM, the key wait at the cursor, any walk over records | M: in the kit, with its checks | **Not one of the five, but the tool most ideas above wait for** |
+| The kit: `p.text()`, a `switch` that leaves a result (ISSUES 3.4, `OPEN-QUESTIONS.md` 20) | shorter OS code | S each | |
+| The simulator: a disk, and checks for cells found at run time (ISSUES 1.1.2.4, 3.3.3) | disk and cursor mistakes caught without QEMU | M | |
+| The viewer: a view of the tape as the OS sees it (screen, home, the input row's cells with their names) | debugging by looking | M; the viewer has its own repo and rules | |
+| A table of sizes and costs per commit | see what each change cost without running a spec | S: a script like the one this plan's measurements used, kept in `tools/` | |
+| `tools/compare`: weights per case (ISSUES 15) | totals that mean something when Enter is rare and letters are common | S | |
+| The suite's one unexplained failure (ISSUES 28) | trust in a green run | S to find, unknown to fix | |
+
