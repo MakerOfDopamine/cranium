@@ -12,6 +12,11 @@ both loops, and their line is wiped after them.
 
 Cases: os_cases.py, all five lists (CASES, WORD_SAME, WORD_CHANGED, CLOCK_B, ARGS_FILES_CALC),
 fixed before this candidate (the planner ran the same 69 on its prototype).
+
+Result (19 Dec, run on the clean tree at 5c7266d): "Mixed", 0.2% fewer x86 summed over the 69,
+cheaper on 22, dearer on 47. Each dearer script by the one-off cost at boot and Esc (9,695 x86;
+reboot 11,654 and 12,458); every Enter cheaper (an empty line by about 105,700, a command by
+about 800).
 """
 import os
 import sys
@@ -35,4 +40,4 @@ def original():
 
 
 def candidate():
-    return compare.load_program("os/cranium.py")
+    return compare.at_commit("5c7266d", "os/cranium.py")   # milestone R1 as committed
