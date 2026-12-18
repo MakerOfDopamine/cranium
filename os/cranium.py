@@ -494,7 +494,10 @@ def build(probe=None, filler=0):
             p.assume(screen[24, col], 0)
             p.assume(colour[24, col], 0x07)
         p.set(screen[24, 0], ord(">"))
-        p.set(screen[24, 2], CURSOR)
+        # The shell's line loop starts by wiping the line, which writes the cursor: the wipe's
+        # walk needs a character that is not 0 there, and 1 is reached with one '+' (and cleared
+        # by one pass of its [-]) where '_' takes 95 each. The key probe has no line loop.
+        p.set(screen[24, 2], CURSOR if probe is not None else 1)
         # Every later cell of the row: character 0x60, colour 0. Stops on `end`.
         p.goto(colour[24, 3])
         with p.walk(2, lands_at=end) as at:
